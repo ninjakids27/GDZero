@@ -1,0 +1,90 @@
+{
+	"geode": "6.1.0",
+	"gd": {
+		"win": "2.2091"
+	},
+	"id": "adam-ibrahim.gdzero",
+	"name": "GDZero",
+	"version": "v1.0.0",
+	"developer": "Adam Ibrahim",
+	"description": "An attempt to use RL to beat levels in GD",
+	"dependencies": {
+		"geode.node-ids": ">=v1.23.3"
+	},
+	"settings": {
+		"enabled": {
+			"type": "bool",
+			"name": "Enabled",
+			"description": "Connect to the GDZero trainer when you enter a level.",
+			"default": true
+		},
+		"port": {
+			"type": "int",
+			"name": "Trainer port",
+			"description": "TCP port the Python trainer listens on (localhost).",
+			"default": 27940,
+			"min": 1024,
+			"max": 65535
+		},
+		"frame-skip": {
+			"type": "int",
+			"name": "Ticks per decision",
+			"description": "Physics ticks (240/s) between agent decisions. 4 = 60 decisions per second (learns fastest); 2 or 1 give finer timing for tight sections.",
+			"default": 4,
+			"min": 1,
+			"max": 8
+		},
+		"turbo": {
+			"type": "bool",
+			"name": "Turbo mode",
+			"description": "While the AI plays, run physics as fast as the trainer can keep up and only draw a few frames per second. Physics are identical; only rendering is skipped.",
+			"default": true
+		},
+		"turbo-render-fps": {
+			"type": "int",
+			"name": "Turbo display FPS",
+			"description": "How many frames per second to draw in turbo mode (lower = faster training).",
+			"default": 5,
+			"min": 1,
+			"max": 60
+		},
+		"speedhack": {
+			"type": "float",
+			"name": "Game speed",
+			"description": "Speeds up the game while training when turbo mode is off.",
+			"default": 1.0,
+			"min": 0.25,
+			"max": 8.0
+		},
+		"python": {
+			"type": "string",
+			"name": "Python executable",
+			"description": "Python used to run the trainer. 'python' uses your PATH; give a full path if GD can't find it.",
+			"default": "python"
+		},
+		"trainer-folder": {
+			"type": "folder",
+			"name": "Trainer folder",
+			"description": "Folder containing the gdzero Python package. Filled in automatically with the trainer folder this mod was built from.",
+			"default": ""
+		},
+		"models-folder": {
+			"type": "folder",
+			"name": "Models folder",
+			"description": "Where trained models are saved (one subfolder per model name). Defaults to the runs folder inside the trainer folder.",
+			"default": ""
+		},
+		"auto-start-trainer": {
+			"type": "bool",
+			"name": "Auto-start training",
+			"description": "Start training automatically whenever you enter a level (otherwise use the AI button in the pause menu).",
+			"default": false
+		},
+		"keep-running-unfocused": {
+			"type": "bool",
+			"name": "Keep running when unfocused",
+			"description": "Don't auto-pause the level when GD loses focus while training.",
+			"default": true
+		}
+	}
+}

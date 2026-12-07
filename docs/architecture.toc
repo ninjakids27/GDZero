@@ -1,0 +1,37 @@
+\contentsline {paragraph}{How to read this.}{1}{section*.1}%
+\contentsline {section}{\numberline {1}The problem}{3}{section.1}%
+\contentsline {section}{\numberline {2}Reinforcement learning in ten minutes}{3}{section.2}%
+\contentsline {section}{\numberline {3}System overview}{4}{section.3}%
+\contentsline {section}{\numberline {4}What the agent sees}{5}{section.4}%
+\contentsline {section}{\numberline {5}The networks}{5}{section.5}%
+\contentsline {subsection}{\numberline {5.1}Transformer over objects (sightreading candidate)}{6}{subsection.5.1}%
+\contentsline {subsection}{\numberline {5.2}MLP over the nearest objects (default for grinding)}{6}{subsection.5.2}%
+\contentsline {subsection}{\numberline {5.3}The sight-reading model}{6}{subsection.5.3}%
+\contentsline {subsection}{\numberline {5.4}Fast inference}{6}{subsection.5.4}%
+\contentsline {section}{\numberline {6}How it learns}{6}{section.6}%
+\contentsline {subsection}{\numberline {6.1}PPO (the base learner)}{6}{subsection.6.1}%
+\contentsline {subsection}{\numberline {6.2}Measuring progress: time survived, not distance}{7}{subsection.6.2}%
+\contentsline {subsection}{\numberline {6.3}Practice mode (curriculum)}{7}{subsection.6.3}%
+\contentsline {subsection}{\numberline {6.4}Frontier search: finding a real run from 0\%}{8}{subsection.6.4}%
+\contentsline {subsection}{\numberline {6.5}Teaching the run to the network}{8}{subsection.6.5}%
+\contentsline {subsection}{\numberline {6.6}Time input: muscle memory}{8}{subsection.6.6}%
+\contentsline {subsection}{\numberline {6.7}Frontier explorer}{9}{subsection.6.7}%
+\contentsline {subsection}{\numberline {6.8}Campaign and budget}{9}{subsection.6.8}%
+\contentsline {subsection}{\numberline {6.9}The whole loop for one level}{9}{subsection.6.9}%
+\contentsline {section}{\numberline {7}Making the game repeatable}{10}{section.7}%
+\contentsline {section}{\numberline {8}The ladder: rated online levels by difficulty}{10}{section.8}%
+\contentsline {section}{\numberline {9}Sight-reading}{11}{section.9}%
+\contentsline {section}{\numberline {10}Results so far}{12}{section.10}%
+\contentsline {section}{\numberline {11}The journey: what failed, and what it taught}{15}{section.11}%
+\contentsline {section}{\numberline {12}Cutting-edge ideas, and whether they fit}{16}{section.12}%
+\contentsline {subsection}{\numberline {12.1}Decision Transformer and other sequence models}{16}{subsection.12.1}%
+\contentsline {subsection}{\numberline {12.2}Large language models as decision makers}{17}{subsection.12.2}%
+\contentsline {subsection}{\numberline {12.3}World models (DreamerV3, MuZero/EfficientZero)}{17}{subsection.12.3}%
+\contentsline {subsection}{\numberline {12.4}Search at decision time}{17}{subsection.12.4}%
+\contentsline {subsection}{\numberline {12.5}Learning from demonstrations at scale}{17}{subsection.12.5}%
+\contentsline {subsection}{\numberline {12.6}Population and curriculum methods}{17}{subsection.12.6}%
+\contentsline {subsection}{\numberline {12.7}Summary}{17}{subsection.12.7}%
+\contentsline {section}{\numberline {13}Road to Cataclysm}{18}{section.13}%
+\contentsline {section}{\numberline {A}Default settings}{19}{section.A}%
+\contentsline {section}{\numberline {B}Files and commands}{19}{section.B}%
+\contentsline {section}{\numberline {C}Glossary}{19}{section.C}%

@@ -1,0 +1,158 @@
+# GDZero
+
+<img src="logo.png" width="150" alt="the mod's logo" />
+
+A reinforcement-learning agent for Geometry Dash. A Geode mod exposes the game to a Python
+trainer, and the trainer learns a policy on your GPU with PPO. The long-term goal is a model
+that can **sightread**: beat levels it has never seen, from 0%, on its first attempts.
+
+## How it works
+
+```text
+Geometry Dash + GDZero mod  ──observation──▶  Python trainer (PyTorch, CUDA)
+       (TCP client)          ◀──hold/release──      (TCP server, port 27940)
+```
+
+- **Lockstep control.** At every decision (every 4 physics ticks by default, 60 per second) the
+  mod sends an observation and the game waits for the reply. Training is therefore
+  deterministic and never misses a frame, even when the trainer is busy.
+- **Objects, not pixels.** The observation is the player's state (gamemode, velocity,
+  gravity, size, speed, dual) plus up to 96 nearby collidable objects: type (spike, block,
+  each orb/pad/portal kind), position, size, rotation, and time until the player reaches
+  it. Decoration is ignored. A transformer reads this set of objects, so what it learns
+  about "a spike 3 blocks ahead" applies on any level. That transfer is what sightreading
+  needs.
+- **Instant resets.** On death the mod skips GD's death animation and respawn delay and
+  resets immediately. While the trainer is connected, GD's death and completion handling
+  never runs, so bot attempts don't touch your stats or progress.
+- **Practice curriculum.** During training the agent uses practice mode and places
+  checkpoints as it survives, like a human practicing. Checkpoints that turn out to be
+  death traps are removed. Evaluation (`play`) always runs from 0% with no checkpoints.
+
+## Setup
+
+1. Build the mod: `cmake -B build -A x64 && cmake --build build --config RelWithDebInfo`.
+   You can also use the VS Code CMake tools with the *Visual Studio Community 2022 Release
+   - amd64* kit. The Geode CLI installs the `.geode` file into GD.
+2. Install the trainer dependencies (PyTorch with CUDA is already on this machine):
+
+   ```sh
+   cd trainer
+   pip install -r requirements.txt
+   ```
+
+## Training (in game)
+
+1. Open any level and pause.
+2. Press the **AI** button in the pause menu.
+3. Choose a model name and press **Practice** (learns in practice mode with automatic
+   checkpoints; start here) or **Normal** (learns from 0% every attempt).
+4. Close the menu and resume. The trainer starts in a minimized console window (open it to
+   watch the log) and connects within a few seconds. The top-left label shows progress.
+
+**Stop** saves and exits. Training resumes where it left off the next time you press
+**Practice** or **Normal** with the same model name. Models are stored in `trainer/runs/<name>/`; the
+**Models folder** button opens it. Switch levels whenever you like: training on many
+different levels is what teaches the model to sightread. The **Auto-start training**
+setting starts training whenever you enter a level.
+
+### From practice to a full run (stitching + distillation)
+
+Like a GD player, the AI practices first and then plays from 0%. Every practice
+checkpoint is placed during an attempt that started from the previous checkpoint's exact
+state, so the inputs between checkpoints chain into one continuous 0-100% run. After 3
+practice completions (`--distill-after`), the latest stitched run is saved to
+`<model>/demos/`, the game switches to normal mode, and the stitched inputs are replayed
+from 0% to verify them. Normal-mode training then also imitates that run
+(behaviour cloning). The imitation weight fades over the first 10 normal-mode completions
+as the model beats the level by itself. Normal mode loads saved stitched runs
+automatically.
+
+### Checkpoint safety
+
+Practice checkpoints are never placed while either player's hitbox overlaps (or is within
+2 units of) a hazard's hitbox. The mod waits until the player is clear. After every
+respawn the mod checks again, and if the player respawned inside a hazard, that
+checkpoint is removed and the agent respawns at the previous one.
+
+### Breaking out of repeated deaths
+
+Plain PPO tends to settle into dying at the same spot forever. With per-decision random
+exploration at 60 Hz it almost never tries "wait a moment longer" or "hold a bit longer",
+and once it accurately predicts the death, nothing pushes it to change. The trainer
+counters this (`trainer/gdzero/exploration.py`):
+
+- **Diminishing rewards:** progress over blocks it has crossed many times pays less and
+  less (down to 25%). New ground pays full price.
+- **Stagnation penalty:** each death costs more the longer it goes without a new best.
+  This applies to every death equally, so it can't be dodged by dying somewhere new.
+- **Sticky exploration:** within 1.5 s before a spot where it keeps dying, it sometimes
+  repeats its previous action, trying longer holds and waits. PPO accounts for these
+  forced actions correctly. The trainer prints `stuck at ~X%` when it detects a wall.
+- **Adaptive entropy:** if the policy becomes too predictable to explore, the entropy
+  bonus rises until it recovers.
+
+On 6 test levels over 8 minutes: plain PPO beat 0 levels (one sat at exactly 20.7% for
+500 attempts), while this version beat all 6 (55 completions). Disable it with `--no-explore`.
+
+### From a terminal (optional)
+
+```sh
+cd trainer
+python -m gdzero train --run my-run    # or: python -m gdzero play --run my-run
+```
+
+Useful flags: `--no-practice`, `--checkpoint-every 2`, `--horizon 1.5`, `--ent-coef 0.01`,
+`--lr 2.5e-4`, `play --stochastic`. Run `python -m gdzero train -h` for all.
+
+## Testing without GD
+
+`python -m gdzero fake` connects a tiny cube-only stand-in game to a running trainer. Use it
+to check the pipeline after changing code:
+
+```sh
+python -m gdzero train --run test --port 27999       # terminal 1
+python -m gdzero fake --port 27999 --levels 10       # terminal 2
+```
+
+`--first-seed 500` gives levels the model hasn't seen. The fake game isn't GD physics, so
+models trained on it are only useful for testing.
+
+## Speed
+
+- **Turbo mode** (mod): while the AI plays, the mod calls GD's physics update in a tight
+  loop, exactly one decision (4 ticks) per update, and only draws ~15 frames per second.
+  Physics is unchanged; only rendering is skipped.
+- **CUDA-graph inference** (trainer): one forward pass takes ~0.9 ms instead of ~2.8 ms.
+- **Background learning** (trainer): PPO updates run in a separate thread and GPU stream
+  while the game keeps playing. New weights are swapped in when each update finishes.
+- The status label and the pause-menu panel show a timing breakdown every 5 seconds
+  (decisions/s, x real time, and the % of time spent in the trainer, physics,
+  observation, resets and rendering), so you can see the bottleneck.
+
+## Mod settings
+
+| Setting | Default | Notes |
+| --- | --- | --- |
+| Enabled | on | Connect to the trainer when entering a level |
+| Trainer port | 27940 | Must match `--port` |
+| Ticks per decision | 4 | 4 = 60 decisions/s (learns fastest). Use 2 or 1 to fine-tune tight timing |
+| Turbo mode | on | Physics runs as fast as the trainer can answer; only a few frames are drawn |
+| Turbo display FPS | 15 | Frames drawn per second in turbo mode (lower = faster) |
+| Game speed | 1.0 | Speedhack while training with turbo off |
+| Python executable | python | Full path if GD can't find Python on PATH |
+| Trainer folder | (empty) | Defaults to the `trainer` folder the mod was built from |
+| Auto-start training | off | Start training on entering any level |
+| Keep running when unfocused | on | Stops GD auto-pausing when you alt-tab |
+
+## Limitations / roadmap
+
+- Windows only (the mod uses Winsock). Platformer levels aren't supported: the agent can
+  only jump, not move left or right.
+- The observation shows each object's current position but not its velocity, so fast
+  moving objects are harder. The next step is to add per-object velocity, or stack two frames.
+- The agent sees collision boxes, including invisible hazards. It doesn't see visual-only
+  tricks, fake spikes count as decoration, and it can't use the music as a cue.
+- Only one GD instance can run at a time, which limits throughput to one environment. The
+  biggest speed-up for sightreading would be a headless physics re-implementation or
+  several GD instances.
