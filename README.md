@@ -2,6 +2,8 @@
 
 <img src="logo.png" width="150" alt="the mod's logo" />
 
+# SLOP CODED
+
 A reinforcement-learning agent for Geometry Dash. A Geode mod exposes the game to a Python
 trainer, and the trainer learns a policy on your GPU with PPO. The long-term goal is a model
 that can **sightread**: beat levels it has never seen, from 0%, on its first attempts.
