@@ -25,6 +25,7 @@ from __future__ import annotations
 import argparse
 import csv
 import glob
+import json
 import os
 import time
 from pathlib import Path
@@ -34,7 +35,7 @@ import torch
 import torch.nn.functional as F
 
 from . import protocol as P
-from .model import build_model
+from .model import build_model, amp_dtype, history_features
 
 HOLD_FEATURE = 15  # player[15]: button currently held (see Observation.cpp)
 CONFIG = dict(arch="transformer", d_model=128, layers=3, heads=4, hidden=256, player_dim=P.PLAYER_FEATURES)
@@ -74,18 +75,70 @@ def find_demos(runs_dir: Path) -> dict[str, Path]:
     return {k: v[2] for k, v in sorted(found.items())}
 
 
+def find_corrections(runs_dir: Path, runs: list[str] | None = None) -> dict[str, list[Path]]:
+    """Assisted runs (assist.py --collect: the model's own states, fixed by search where it went
+    wrong) per level name, across every run's corrections/ folder (or only `runs`' folders)."""
+    found: dict[str, list[Path]] = {}
+    dirs = [runs_dir / r / "corrections" for r in runs] if runs else [Path(p) for p in glob.glob(str(runs_dir / "*" / "corrections"))]
+    files = sorted(f for d in dirs for f in glob.glob(str(d / "*.npz")))
+    for f in files:
+        path = Path(f)
+        if path.name.endswith(".tmp.npz"):
+            continue
+        found.setdefault(path.stem, []).append(path)
+    return found
+
+
+def with_corrections(demos: dict[str, Path], corrections: dict[str, list[Path]]) -> dict[str, list[Path]]:
+    """Each training level's demo plus its corrections (levels without a demo are skipped, so the
+    level set stays the demos' and the held-out levels can never enter through corrections)."""
+    return {k: [p] + corrections.get(k, []) for k, p in demos.items()}
+
+
+def subset(demos: dict, n: int, seed: int) -> dict:
+    """n levels picked by a fixed permutation: subsets of one seed are nested (8 in 16 in 32...)."""
+    keys = sorted(demos)
+    if n <= 0 or n >= len(keys):
+        return dict(demos)
+    order = np.random.default_rng(seed).permutation(len(keys))
+    return {keys[i]: demos[keys[i]] for i in sorted(order[:n].tolist())}
+
+
 class DemoSet:
-    def __init__(self, demos: dict[str, Path], device: torch.device):
+    def __init__(self, demos: dict[str, Path | list[Path]], device: torch.device, clean: bool = False):
+        """clean: train on labels without no-op presses (clean.py); "clean_actions" is always kept.
+        A level can have several runs (its demo + assisted runs): they are concatenated, so the
+        level keeps one level's weight in a batch."""
+        from .clean import clean_actions
         self.names, self.data = [], []
-        for name, path in demos.items():
-            with np.load(path) as d:
-                player = torch.as_tensor(prep_player(d["player"]), device=device)
-                self.data.append(dict(
-                    player=player,
-                    objects=torch.as_tensor(d["objects"], dtype=torch.float16, device=device),
-                    n=torch.as_tensor(d["num_objects"].astype(np.int64), device=device),
-                    actions=torch.as_tensor(d["actions"].astype(np.int64), device=device)))
+        for name, paths in demos.items():
+            parts = []
+            for path in (paths if isinstance(paths, list) else [paths]):
+                try:
+                    with np.load(path) as d:
+                        if len(d["actions"]) == 0:
+                            continue
+                        cleaned = clean_actions(d["player"], d["actions"]).astype(np.int64)
+                        parts.append(dict(
+                            player=torch.as_tensor(prep_player(d["player"])),
+                            objects=torch.as_tensor(d["objects"], dtype=torch.float16),
+                            n=torch.as_tensor(d["num_objects"].astype(np.int64)),
+                            actions=torch.as_tensor(cleaned if clean else d["actions"].astype(np.int64)),
+                            clean_actions=torch.as_tensor(cleaned)))
+                except Exception as e:  # half-written file: skip it this time
+                    print(f"[sightread] skipping {path} ({e})", flush=True)
+            if not parts:
+                continue
+            # (frame history, if used, may look across the seam between two runs: rare, harmless)
+            self.data.append({k: torch.cat([p[k] for p in parts]).to(device) for k in parts[0]})
             self.names.append(name)
+        self.history: list[int] = []  # set per model (config "history")
+
+    def rows(self, d: dict, j: torch.Tensor) -> torch.Tensor:
+        """Player input rows at indices j of one run, with frame history if self.history."""
+        if not self.history:
+            return d["player"][j]
+        return history_features(d["player"], j, self.history)
 
     def __len__(self) -> int:
         return len(self.data)
@@ -98,8 +151,8 @@ class DemoSet:
             d = self.data[levels[li]]
             k = int((pick == li).sum())
             j = torch.randint(0, len(d["actions"]), (k,), generator=gen).to(d["actions"].device)
-            ps.append(d["player"][j]); os_.append(d["objects"][j]); ns.append(d["n"][j]); acts.append(d["actions"][j])
-        return torch.cat(ps), torch.cat(os_).float(), torch.cat(ns), torch.cat(acts)
+            ps.append(self.rows(d, j)); os_.append(d["objects"][j]); ns.append(d["n"][j]); acts.append(d["actions"][j])
+        return torch.cat(ps), torch.cat(os_), torch.cat(ns), torch.cat(acts)  # objects fp16
 
 
 @torch.no_grad()
@@ -110,8 +163,12 @@ def evaluate(model, ds: DemoSet, levels: list[int]) -> dict:
     for li in levels:
         d = ds.data[li]
         for s in range(0, len(d["actions"]), 2048):
-            logits, _ = model(d["player"][s:s + 2048], d["objects"][s:s + 2048].float(), d["n"][s:s + 2048])
-            pred, y = logits.argmax(-1), d["actions"][s:s + 2048]
+            j = torch.arange(s, min(s + 2048, len(d["actions"])), device=d["actions"].device)
+            dev = next(model.parameters()).device  # demos may live in RAM
+            with torch.autocast("cuda", dtype=amp_dtype(), enabled=dev.type == "cuda"):
+                logits, _ = model(ds.rows(d, j).to(dev), d["objects"][s:s + 2048].to(dev).float(),
+                                  d["n"][s:s + 2048].to(dev))
+            pred, y = logits.argmax(-1).cpu(), d["actions"][s:s + 2048].cpu()
             tp += int(((pred == 1) & (y == 1)).sum()); fn += int(((pred == 0) & (y == 1)).sum())
             tn += int(((pred == 0) & (y == 0)).sum()); fp += int(((pred == 1) & (y == 0)).sum())
     model.train()
@@ -121,40 +178,53 @@ def evaluate(model, ds: DemoSet, levels: list[int]) -> dict:
 
 
 def train(model, opt, ds: DemoSet, steps: int, levels: list[int] | None, batch: int, seed: int,
-          duty: float = 1.0, log_every: int = 0) -> float:
+          duty: float = 1.0, log_every: int = 0, amp: bool = False) -> float:
     gen = torch.Generator().manual_seed(seed)
+    dev = next(model.parameters()).device  # the demos may live in RAM (archbench)
+    use_amp = amp and dev.type == "cuda"
+    dtype = amp_dtype()
+    # fp16 needs loss scaling (small gradients underflow); bf16 doesn't
+    scaler = torch.amp.GradScaler("cuda", enabled=use_amp and dtype == torch.float16)
     loss_v = 0.0
     model.train()
+    t_start = time.perf_counter()
     for i in range(steps):
         t0 = time.perf_counter()
-        player, objects, n, y = ds.batch(batch, gen, levels)
-        logits, _ = model(player, objects, n)
-        loss = F.cross_entropy(logits, y, label_smoothing=0.05)
+        player, objects, n, y = (t.to(dev, non_blocking=True) for t in ds.batch(batch, gen, levels))
+        objects = objects.float()  # fp16 -> fp32 on the GPU, not the CPU
+        with torch.autocast("cuda", dtype=dtype, enabled=use_amp):
+            logits, _ = model(player, objects, n)
+        loss = F.cross_entropy(logits.float(), y, label_smoothing=0.05)
         opt.zero_grad(set_to_none=True)
-        loss.backward()
+        scaler.scale(loss).backward()
+        scaler.unscale_(opt)
         torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
-        opt.step()
+        scaler.step(opt)
+        scaler.update()
         lv = loss.item()
         loss_v = 0.98 * loss_v + 0.02 * lv if i else lv
         if log_every and (i + 1) % log_every == 0:
-            print(f"  step {i + 1}: loss {loss_v:.4f}", flush=True)
+            el = time.perf_counter() - t_start
+            left = el / (i + 1) * (steps - i - 1)
+            print(f"  step {i + 1}/{steps}: loss {loss_v:.4f} | {(i + 1) / el:.1f} steps/s, "
+                  f"done in ~{left / 60:.1f} min", flush=True)
         if duty < 1.0:  # leave the GPU to the trainer most of the time
             torch.cuda.synchronize() if torch.cuda.is_available() else None
             time.sleep((time.perf_counter() - t0) * (1.0 / max(0.05, duty) - 1.0))
     return loss_v
 
 
-def new_model(device):
-    model = build_model(CONFIG).to(device)
-    opt = torch.optim.AdamW(model.parameters(), lr=3e-4, weight_decay=0.05)
+def new_model(device, config: dict | None = None, lr: float = 3e-4):
+    model = build_model(dict(config or CONFIG)).to(device)
+    opt = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=0.05)
     return model, opt
 
 
-def save(model, path: Path, names: list[str], steps: int) -> None:
+def save(model, path: Path, names: list[str], steps: int, config: dict | None = None, meta: dict | None = None) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + ".tmp")
-    torch.save({"model": model.state_dict(), "config": CONFIG, "levels": names, "steps": steps,
-                "prep": "raw24-hold0"}, tmp)
+    torch.save({"model": model.state_dict(), "config": dict(config or CONFIG), "levels": names, "steps": steps,
+                "prep": "raw24-hold0", "meta": meta or {}}, tmp)
     for i in range(20):  # a reader (the trainer) may hold the file for a moment
         try:
             os.replace(tmp, path)
@@ -178,6 +248,52 @@ def curve(ds: DemoSet, sizes: list[int], steps: int, batch: int, holdout: int, d
               f"bal-acc {te['bal']:.3f} (hold {te['hold']:.3f}, release {te['release']:.3f})", flush=True)
 
 
+HELDOUT = Path(__file__).resolve().parents[1] / "levels" / "heldout.json"
+
+
+def heldout_ids(path: Path = HELDOUT) -> set[int]:
+    try:
+        with open(path, encoding="utf-8") as f:
+            return {int(lv["id"]) for lv in json.load(f)["levels"]}
+    except (OSError, ValueError, KeyError):
+        return set()
+
+
+def level_id_of(key: str) -> int | None:
+    """Demo file stems end in _<level id> (e.g. Stereo_Madness_1, Fingerdash_21, Awe_62865428)."""
+    tail = key.rsplit("_", 1)[-1]
+    return int(tail) if tail.isdigit() else None
+
+
+def training_demos(runs: Path, corrections: bool = False, levels_n: int = 0, levels_seed: int = 0,
+                   level_list: list[str] | None = None, corrections_runs: list[str] | None = None) -> dict:
+    """Every level with an exact run, never a held-out one (the exam's levels; a safety net: the
+    harvest already excludes them), optionally only `level_list` (frozen for an experiment while
+    the harvest adds levels), then optionally a nested subset, optionally with corrections."""
+    held = heldout_ids()
+    demos = {k: v for k, v in find_demos(runs).items() if level_id_of(k) not in held}
+    if level_list is not None:
+        missing = sorted(set(level_list) - set(demos))
+        if missing:
+            print(f"[sightread] warning: {len(missing)} listed levels have no demo: {', '.join(missing[:5])}", flush=True)
+        demos = {k: v for k, v in demos.items() if k in set(level_list)}
+    demos = subset(demos, levels_n, levels_seed)
+    if corrections:
+        corr = find_corrections(runs, corrections_runs)
+        return with_corrections(demos, {k: v for k, v in corr.items() if level_id_of(k) not in held})
+    return demos
+
+
+def arch_config(spec: str) -> tuple[str, dict]:
+    """'' -> the sight-reader's transformer; a lineup name (archbench.LINEUP); or a JSON config."""
+    if not spec:
+        return "transformer", dict(CONFIG)
+    from .archbench import LINEUP
+    if spec in LINEUP:
+        return spec, dict(LINEUP[spec])
+    return "custom", json.loads(spec)
+
+
 def main(argv: list[str]) -> None:
     p = argparse.ArgumentParser(prog="gdzero sightread")
     p.add_argument("--runs-dir", default=str(default_runs_dir()))
@@ -189,38 +305,69 @@ def main(argv: list[str]) -> None:
     p.add_argument("--holdout", type=int, default=4)
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--cpu", action="store_true")
+    p.add_argument("--clean", action="store_true", help="train on cleaned labels (clean.py: no-op presses dropped)")
+    p.add_argument("--out", default="generalist", help="model folder under --runs-dir (the file is generalist.pt)")
+    p.add_argument("--arch", default="", help="architecture: an archbench lineup name or a JSON config "
+                   "(default: the transformer, sightread.CONFIG)")
+    p.add_argument("--levels-n", type=int, default=0, help="train on only N levels (nested subsets per --levels-seed)")
+    p.add_argument("--levels-seed", type=int, default=0)
+    p.add_argument("--level-list", default="", help="JSON file with a list of level names (demo stems): "
+                   "train only on those (an experiment's frozen level set)")
+    p.add_argument("--corrections", action="store_true",
+                   help="also train on assisted runs (assist.py --collect): the model's own states")
+    p.add_argument("--corrections-runs", default="", help="with --corrections: only these runs' corrections "
+                   "folders, comma-separated (default: every run's)")
+    p.add_argument("--fresh", action="store_true", help="start from a random network even if the file exists")
+    p.add_argument("--lr", type=float, default=3e-4)
     a = p.parse_args(argv)
     device = torch.device("cuda" if torch.cuda.is_available() and not a.cpu else "cpu")
+    torch.set_num_threads(2)  # torch's default spins a thread per core; the GDs need the CPU
+    torch.manual_seed(a.seed)
     runs = Path(a.runs_dir)
-    out = model_path(runs)
+    out = runs / a.out / "generalist.pt"
 
     if a.curve:
-        ds = DemoSet(find_demos(runs), device)
+        ds = DemoSet(training_demos(runs), device, clean=a.clean)
         print(f"{len(ds)} levels with exact runs")
         curve(ds, [int(x) for x in a.curve.split(",")], a.steps, a.batch, a.holdout, device, a.seed)
         return
 
-    model, opt = new_model(device)
+    arch, config = arch_config(a.arch)
+    model, opt = new_model(device, config, a.lr)
     total_steps = 0
-    if out.exists():
+    if out.exists() and not a.fresh:
         data = torch.load(out, map_location=device, weights_only=False)
+        if data.get("config") != config and a.arch:
+            raise SystemExit(f"{out} holds another architecture ({data.get('config')}); use --fresh or another --out")
+        config = data.get("config", config)
+        model, opt = new_model(device, config, a.lr)
         model.load_state_dict(data["model"])
         total_steps = data.get("steps", 0)
         print(f"continuing {out} ({total_steps} steps, {len(data.get('levels', []))} levels)")
+    level_list = json.loads(Path(a.level_list).read_text()) if a.level_list else None
+    meta = dict(arch=arch, corrections_runs=a.corrections_runs or None, level_list=a.level_list or None, levels_n=a.levels_n, levels_seed=a.levels_seed, corrections=a.corrections,
+                clean=a.clean, seed=a.seed, batch=a.batch, lr=a.lr)
     log = out.with_name("log.csv")
     seen: tuple = ()
     while True:
-        demos = find_demos(runs)
-        sig = tuple((k, v.stat().st_mtime_ns) for k, v in demos.items())
+        demos = training_demos(runs, a.corrections, a.levels_n, a.levels_seed, level_list,
+                               [r for r in a.corrections_runs.split(",") if r] or None)
+        sig = tuple((k, tuple(q.stat().st_mtime_ns for q in (v if isinstance(v, list) else [v])))
+                    for k, v in demos.items())
         if sig != seen:
             seen = sig
-            ds = DemoSet(demos, device)
+            # Demos in RAM, bf16 on the GPU: with 50 levels the demos took ~2 GB of GPU memory and,
+            # next to 4 harvest GDs (Dec 12), pushed the card to 11.7/12 GB, where everything stalls.
+            ds = DemoSet(demos, torch.device("cpu"), clean=a.clean)
+            n_states = sum(len(d["actions"]) for d in ds.data)
+            print(f"[sightread] {arch} -> {out}: {len(ds)} levels ({n_states:,} states"
+                  f"{', with corrections' if a.corrections else ''}), {a.steps} steps", flush=True)
             t0 = time.time()
             loss = train(model, opt, ds, a.steps, None, a.batch, a.seed + total_steps,
-                         duty=a.duty if a.watch else 1.0)
+                         duty=a.duty if a.watch else 1.0, amp=True, log_every=max(1, a.steps // 10))
             total_steps += a.steps
             ev = evaluate(model, ds, list(range(len(ds))))
-            save(model, out, ds.names, total_steps)
+            save(model, out, ds.names, total_steps, config, dict(meta, states=n_states))
             print(f"[sightread] {len(ds)} levels, {total_steps} steps ({time.time() - t0:.0f}s): loss {loss:.4f}, "
                   f"train bal-acc {ev['bal']:.3f} -> {out}", flush=True)
             new = not log.exists()

@@ -31,7 +31,7 @@ MAIN_LEVELS = {
 }
 
 ORDER = {"todo": 0, "training": 1, "exact": 2, "beaten": 3,
-         "failed": 4, "unavailable": 4}  # ladder: final, never overwritten by update()
+         "failed": 4, "unavailable": 4, "harvested": 4}  # ladder: final, never overwritten by update()
 
 
 def parse_levels(spec: str) -> list[int]:
@@ -137,7 +137,13 @@ class Campaign:
         tmp = self.path.with_name(self.path.name + ".tmp")
         tmp.write_text(json.dumps({"current": self.current, "beaten": self.beaten, "total": self.total,
                                    "levels": list(self.levels.values())}, indent=1))
-        os.replace(tmp, self.path)
+        try:
+            # Retried (a reader or the indexer can hold the file for a moment); a failed save
+            # must never stop training (Dec 7: it killed a benchmark trainer).
+            from .search import replace_retry
+            replace_retry(tmp, self.path)
+        except OSError as e:
+            print(f"[gdzero] could not save {self.path.name} ({e}); will retry", flush=True)
 
 
 class Ladder(Campaign):
@@ -154,15 +160,39 @@ class Ladder(Campaign):
     """
 
     def __init__(self, run_dir: Path, level_file: Path, per_tier: int = 5, pass_frac: float = 0.6,
-                 rounds: int = 2, minutes: list[float] | None = None, seed: int = 0):
+                 rounds: int = 2, minutes: list[float] | None = None, seed: int = 0, start: str = "",
+                 shard: str = "", harvest: bool = False, harvest_max_tier: str = ""):
         data = json.loads(Path(level_file).read_text())
         self.tiers: list[str] = data["tiers"]
+        # Harvest rounds may stop below the hardest tier (Dec 12: easy/normal gave 16/16 levels at
+        # ~3 min each, insane 0/8 in 330 min): more levels per hour for a sight-reader that can't
+        # play easy levels yet.
+        cap = harvest_max_tier.replace("-", " ").replace("_", " ").strip().lower()
+        if cap and cap not in self.tiers:
+            raise SystemExit(f"--harvest-max-tier: unknown tier {cap!r} (tiers: {', '.join(self.tiers)})")
+        self.max_tier = self.tiers.index(cap) if cap else len(self.tiers) - 1
         self.pool: dict[str, list[dict]] = data["levels"]
+        # Harvest (--harvest): collect one exact run per level as training data for the
+        # sight-reader; every tier in turn, forever, never a held-out test level.
+        self.harvest = harvest
+        held = Path(level_file).with_name("heldout.json")
+        if held.exists():
+            out = {l["id"] for l in json.loads(held.read_text())["levels"]}
+            self.pool = {t: [l for l in ls if l["id"] not in out] for t, ls in self.pool.items()}
+        if shard:
+            # Parallel GD instances ("2/4" = the 3rd of 4): each takes every n-th level by id,
+            # so no two instances ever train on the same level.
+            k, n = (int(v) for v in shard.split("/"))
+            self.pool = {t: [l for l in ls if l["id"] % n == k] for t, ls in self.pool.items()}
         self.per_tier, self.pass_frac, self.rounds, self.seed = per_tier, pass_frac, rounds, seed
         self.tier_minutes = minutes or [20, 20, 30, 30, 40, 60, 60, 90, 90, 120]
         self.path = run_dir / "campaign.json"
         self.levels: dict[int, dict] = {}
-        self.state = dict(tier=0, round=0, done=False, history=[])
+        # A new ladder may start above the easiest tier ("easy-demon" = "easy demon").
+        start = start.replace("-", " ").replace("_", " ").strip().lower()
+        if start and start not in self.tiers:
+            raise SystemExit(f"--ladder-start: unknown tier {start!r} (tiers: {', '.join(self.tiers)})")
+        self.state = dict(tier=self.tiers.index(start) if start else 0, round=0, done=False, history=[])
         self.current = 0
         self._last_save = 0.0
         self._last_tick = None
@@ -191,6 +221,21 @@ class Ladder(Campaign):
             self.current = nxt if nxt is not None else self.current
 
     # ---- bookkeeping --------------------------------------------------------------
+    @property
+    def pool_total(self) -> int:
+        """Levels in this ladder's list (after the shard and held-out filters)."""
+        return sum(len(v) for v in self.pool.values())
+
+    @property
+    def beaten(self) -> int:
+        # Harvest: a level is done when its run is recorded (shown as "levels X/Y" in GD).
+        status = "harvested" if self.harvest else "beaten"
+        return sum(1 for r in self.levels.values() if r["status"] == status)
+
+    @property
+    def total(self) -> int:
+        return self.pool_total if self.harvest else len(self.levels)
+
     @property
     def tier_name(self) -> str:
         return self.tiers[min(self.state["tier"], len(self.tiers) - 1)]
@@ -227,6 +272,10 @@ class Ladder(Campaign):
 
     def next_level(self) -> int | None:
         """Next unfinished level of this tier's batch; closes the tier when the batch is done."""
+        if self.harvest and self.state["tier"] > self.max_tier and not self.state["done"]:
+            self.state["tier"], self.state["round"] = 0, self.state["round"] + 1  # above the cap: new round
+            self._sample()
+            self.save(force=True)
         while not self.state["done"]:
             for r in self._batch():
                 if r["status"] in ("todo", "training", "exact") and r["id"] != self.current:
@@ -234,6 +283,22 @@ class Ladder(Campaign):
             cur = self.levels.get(self.current)
             if cur is not None and cur in self._batch() and cur["status"] in ("todo", "training", "exact"):
                 return self.current
+            if self.harvest:
+                # Next tier whatever happened; after the last one, a new round from the easiest.
+                done = [r for r in self._batch() if r["status"] in ("harvested", "failed")]
+                self.log(None, "harvest_batch", tier=self.tier_name, round=self.state["round"],
+                         harvested=sum(r["status"] == "harvested" for r in done), of=len(done))
+                for _ in range(len(self.tiers)):
+                    self.state["tier"] += 1
+                    if self.state["tier"] > self.max_tier:
+                        self.state["tier"], self.state["round"] = 0, self.state["round"] + 1
+                    if self._sample():
+                        break
+                else:
+                    self.state["done"] = True  # every level of every tier tried
+                    return None
+                self.save(force=True)
+                continue
             batch = [r for r in self._batch() if r["status"] in ("beaten", "failed")]
             beaten = sum(r["status"] == "beaten" for r in batch)
             passed = bool(batch) and beaten >= self.pass_frac * len(batch) - 1e-9
@@ -268,9 +333,18 @@ class Ladder(Campaign):
         self._last_save = now
         tmp = self.path.with_name(self.path.name + ".tmp")
         tmp.write_text(json.dumps({"current": self.current, "beaten": self.beaten, "total": self.total,
+                                   "pool_total": self.pool_total,
+                                   "tier_minutes": {t: self.tier_minutes[min(i, len(self.tier_minutes) - 1)]
+                                                    for i, t in enumerate(self.tiers)},
                                    "ladder": dict(self.state, tier_name=self.tier_name),
                                    "levels": list(self.levels.values())}, indent=1))
-        os.replace(tmp, self.path)
+        try:
+            # Retried (a reader or the indexer can hold the file for a moment); a failed save
+            # must never stop training (Dec 7: it killed a benchmark trainer).
+            from .search import replace_retry
+            replace_retry(tmp, self.path)
+        except OSError as e:
+            print(f"[gdzero] could not save {self.path.name} ({e}); will retry", flush=True)
 
 
 LENGTH_NAMES = ["tiny", "short", "medium", "long", "XL", "platformer"]

@@ -168,6 +168,13 @@ class FakeGame:
         self.load_request: int | None = None  # CMD_LOAD_LEVEL: switch to the level with this seed
         self.last_status = None
         self.replay: list[int] = []
+        # v8 search snapshot slots, like the mod: (state, tick) taken while a replay plays
+        self.snaps: list[tuple[State, int]] = []
+        self.snap_targets: list[int] = []
+        self.snap_next = 0
+        self.restore_slot: int | None = None
+        self.replay_pos = 0
+        self.last_arg = 0
 
     def _recv_exact(self, n: int) -> bytes:
         buf = b""
@@ -201,8 +208,10 @@ class FakeGame:
                 continue
             if msg_type == P.MSG_REPLAY:  # like the mod: play these inputs without asking
                 self.replay = list(payload)
+                self.replay_pos = 0
                 continue
             hold_flag, command, arg = P.ACTION.unpack(payload)
+            self.last_arg = arg
             if command == P.CMD_LOAD_LEVEL:
                 self.load_request = arg
             return bool(hold_flag), command
@@ -213,8 +222,13 @@ class FakeGame:
         self.hello(lvl)
         while True:
             start = self.checkpoints[-1] if (self.practice and self.checkpoints) else State()
+            tick0 = 0
+            if self.restore_slot is not None and self.snaps:
+                start, tick0 = self.snaps[self.restore_slot % len(self.snaps)]
+            self.restore_slot = None
+            self.snap_targets = []  # a request is for the attempt it came with
             s = State(start.x, start.y, start.vy, start.on_ground)
-            hold, tick, reset = False, 0, False
+            hold, tick, reset = False, tick0, False
             dead = won = False
             self.checkpoint_requested = False
             while not (dead or won or reset):
@@ -224,8 +238,20 @@ class FakeGame:
                     if self.checkpoint_requested and self.practice:
                         self.checkpoints.append(State(s.x, s.y, s.vy, s.on_ground))
                     self.checkpoint_requested = False
+                    if self.snap_next < len(self.snap_targets):
+                        # Like the mod's postUpdate after the previous decision: first good moment
+                        # (released, on the ground) at or after each target.
+                        if self.replay_pos >= self.snap_targets[self.snap_next] and not hold and s.on_ground:
+                            self.snaps.append((State(s.x, s.y, s.vy, s.on_ground), tick))
+                            self.snap_next += 1
+                        while (self.snap_next + 1 < len(self.snap_targets)
+                               and self.replay_pos >= self.snap_targets[self.snap_next + 1]):
+                            self.snap_next += 1
+                        if not self.replay:
+                            self.snap_targets = []
                     if self.replay:
                         hold = bool(self.replay.pop(0))
+                        self.replay_pos += 1
                         tick += 1
                         dead = physics_tick(s, hold, lvl)
                         won = not dead and s.x >= lvl.length
@@ -246,11 +272,13 @@ class FakeGame:
             if self.load_request is not None:  # like the mod: leave and open the requested level
                 attempts, seed, self.load_request = 0, self.load_request, None
                 self.checkpoints.clear()
+                self.snaps = []
                 lvl = make_level(seed, self.length)
                 self.hello(lvl)
             elif attempts >= self.attempts_per_level:
                 attempts = 0
                 self.checkpoints.clear()
+                self.snaps = []
                 self.level_index = (self.level_index + 1) % len(self.level_seeds)
                 lvl = make_level(self.level_seeds[self.level_index], self.length)
                 self.hello(lvl)
@@ -259,6 +287,16 @@ class FakeGame:
         """Returns True if the episode should be reset now."""
         if cmd == P.CMD_RESET:
             return True
+        arg = self.last_arg
+        if cmd == P.CMD_SNAPSHOT and not terminal:
+            self.snaps = []  # like the mod: the old slots go when new ones are asked for
+            slots, window = max(1, min(32, arg >> 16)), arg & 0xFFFF
+            end = len(self.replay)
+            start = max(0, end - window)
+            self.snap_targets = [start + (end - start) * i // slots for i in range(slots)]
+            self.snap_next = 0
+        elif cmd == P.CMD_RESTORE and terminal:
+            self.restore_slot = arg
         if cmd == P.CMD_MARK_CHECKPOINT and self.practice and not terminal:
             self.checkpoint_requested = True
         elif cmd == P.CMD_REMOVE_CHECKPOINT and self.checkpoints:

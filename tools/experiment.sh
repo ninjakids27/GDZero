@@ -10,11 +10,12 @@ name=$1; seed=$2; port=$3; secs=$4; shift 4
 dir=${EXP_DIR:-experiments}
 mkdir -p "$dir"
 log="$dir/$name-$seed.log"
+source "$(dirname "$0")/env.sh"
 cd "$(dirname "$0")/../trainer" || exit 1
 rm -rf "$dir/runs/$name-$seed"
-(timeout "$secs" python -u -m gdzero train --run "$name-$seed" --runs-dir "$dir/runs" --port "$port" \
+(timeout "$secs" "$PY" -u -m gdzero train --run "$name-$seed" --runs-dir "$dir/runs" --port "$port" \
     --no-practice "$@" > "$log" 2>&1 &)
-timeout $((secs - 5)) python -m gdzero fake --port "$port" --frame-skip 4 --levels 1 \
+timeout $((secs - 5)) "$PY" -m gdzero fake --port "$port" --frame-skip 4 --levels 1 \
     --first-seed "$seed" --attempts-per-level 1000000 > /dev/null 2>&1
 sleep 6
 exact=$(grep -B1 -m1 "found an exact" "$log" | grep -o "after [0-9]*" | head -1 | tr -dc 0-9)

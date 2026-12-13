@@ -1,0 +1,105 @@
+{
+ "note": "Held-out sight-reading test set: never trained on (harvest excludes these). 2 per tier, seed 20261211.",
+ "levels": [
+  {
+   "id": 62865428,
+   "name": "Awe",
+   "tier": "easy"
+  },
+  {
+   "id": 68263042,
+   "name": "Distant Horizon",
+   "tier": "easy"
+  },
+  {
+   "id": 12154779,
+   "name": "Strange Dimension",
+   "tier": "normal"
+  },
+  {
+   "id": 124748859,
+   "name": "The Pixelverse",
+   "tier": "normal"
+  },
+  {
+   "id": 45937808,
+   "name": "Amorous",
+   "tier": "hard"
+  },
+  {
+   "id": 35031971,
+   "name": "Metro",
+   "tier": "hard"
+  },
+  {
+   "id": 40518726,
+   "name": "werd",
+   "tier": "harder"
+  },
+  {
+   "id": 124052,
+   "name": "Dizzy World",
+   "tier": "harder"
+  },
+  {
+   "id": 112809245,
+   "name": "RUINS",
+   "tier": "insane"
+  },
+  {
+   "id": 73631611,
+   "name": "Ronin",
+   "tier": "insane"
+  },
+  {
+   "id": 67443236,
+   "name": "DIEP",
+   "tier": "easy demon"
+  },
+  {
+   "id": 147199745,
+   "name": "Luminox Core",
+   "tier": "easy demon"
+  },
+  {
+   "id": 34907693,
+   "name": "Saturn V",
+   "tier": "medium demon"
+  },
+  {
+   "id": 58721013,
+   "name": "The Viper",
+   "tier": "medium demon"
+  },
+  {
+   "id": 13530154,
+   "name": "Infernity",
+   "tier": "hard demon"
+  },
+  {
+   "id": 67300705,
+   "name": "Octagon Force",
+   "tier": "hard demon"
+  },
+  {
+   "id": 56568010,
+   "name": "Magma Bound",
+   "tier": "insane demon"
+  },
+  {
+   "id": 37924850,
+   "name": "Scardian",
+   "tier": "insane demon"
+  },
+  {
+   "id": 41832323,
+   "name": "Komodo",
+   "tier": "extreme demon"
+  },
+  {
+   "id": 59075347,
+   "name": "Tartarus",
+   "tier": "extreme demon"
+  }
+ ]
+}

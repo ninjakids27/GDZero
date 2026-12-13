@@ -22,16 +22,25 @@
 \contentsline {section}{\numberline {8}The ladder: rated online levels by difficulty}{10}{section.8}%
 \contentsline {section}{\numberline {9}Sight-reading}{11}{section.9}%
 \contentsline {section}{\numberline {10}Results so far}{12}{section.10}%
-\contentsline {section}{\numberline {11}The journey: what failed, and what it taught}{15}{section.11}%
-\contentsline {section}{\numberline {12}Cutting-edge ideas, and whether they fit}{16}{section.12}%
-\contentsline {subsection}{\numberline {12.1}Decision Transformer and other sequence models}{16}{subsection.12.1}%
-\contentsline {subsection}{\numberline {12.2}Large language models as decision makers}{17}{subsection.12.2}%
-\contentsline {subsection}{\numberline {12.3}World models (DreamerV3, MuZero/EfficientZero)}{17}{subsection.12.3}%
-\contentsline {subsection}{\numberline {12.4}Search at decision time}{17}{subsection.12.4}%
-\contentsline {subsection}{\numberline {12.5}Learning from demonstrations at scale}{17}{subsection.12.5}%
-\contentsline {subsection}{\numberline {12.6}Population and curriculum methods}{17}{subsection.12.6}%
-\contentsline {subsection}{\numberline {12.7}Summary}{17}{subsection.12.7}%
-\contentsline {section}{\numberline {13}Road to Cataclysm}{18}{section.13}%
-\contentsline {section}{\numberline {A}Default settings}{19}{section.A}%
-\contentsline {section}{\numberline {B}Files and commands}{19}{section.B}%
-\contentsline {section}{\numberline {C}Glossary}{19}{section.C}%
+\contentsline {section}{\numberline {11}The journey: what failed, and what it taught}{19}{section.11}%
+\contentsline {section}{\numberline {12}A theory of the GD problem, and a network built for it}{20}{section.12}%
+\contentsline {subsection}{\numberline {12.1}Earlier work on Geometry Dash}{21}{subsection.12.1}%
+\contentsline {subsection}{\numberline {12.2}The game as a control problem}{21}{subsection.12.2}%
+\contentsline {subsection}{\numberline {12.3}Six properties of GD and what each demands}{21}{subsection.12.3}%
+\contentsline {subsection}{\numberline {12.4}GDZero-Net: the proposed model}{22}{subsection.12.4}%
+\contentsline {subsection}{\numberline {12.5}How architectures are compared}{23}{subsection.12.5}%
+\contentsline {subsection}{\numberline {12.6}First results}{23}{subsection.12.6}%
+\contentsline {subsection}{\numberline {12.7}Cleaning the labels, with GD as the judge}{23}{subsection.12.7}%
+\contentsline {subsection}{\numberline {12.8}The real test: sight-reading levels nobody trained on}{24}{subsection.12.8}%
+\contentsline {section}{\numberline {13}Cutting-edge ideas, and whether they fit}{24}{section.13}%
+\contentsline {subsection}{\numberline {13.1}Decision Transformer and other sequence models}{24}{subsection.13.1}%
+\contentsline {subsection}{\numberline {13.2}Large language models as decision makers}{25}{subsection.13.2}%
+\contentsline {subsection}{\numberline {13.3}World models (DreamerV3, MuZero/EfficientZero)}{25}{subsection.13.3}%
+\contentsline {subsection}{\numberline {13.4}Search at decision time}{25}{subsection.13.4}%
+\contentsline {subsection}{\numberline {13.5}Learning from demonstrations at scale}{25}{subsection.13.5}%
+\contentsline {subsection}{\numberline {13.6}Population and curriculum methods}{25}{subsection.13.6}%
+\contentsline {subsection}{\numberline {13.7}Summary}{26}{subsection.13.7}%
+\contentsline {section}{\numberline {14}Road to Cataclysm}{26}{section.14}%
+\contentsline {section}{\numberline {A}Default settings}{27}{section.A}%
+\contentsline {section}{\numberline {B}Files and commands}{28}{section.B}%
+\contentsline {section}{\numberline {C}Glossary}{28}{section.C}%

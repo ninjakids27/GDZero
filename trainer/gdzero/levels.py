@@ -1,6 +1,8 @@
 """Rated online levels, by difficulty tier, for the ladder campaign.
 
 python -m gdzero levels [--pages 8] [--max-page 60] [--out levels/rated.json]
+python -m gdzero levels --tiers easy-demon --pages 20 --max-page 150   (more of one tier,
+                                                     merged into the existing list)
 
 Asks GD's own level server (the search the game uses, most-liked order) for star-rated
 levels of each difficulty, from random result pages so the sample isn't only the famous
@@ -73,17 +75,53 @@ def search(filters: dict, page: int) -> list[dict]:
     return _parse(body)
 
 
+DOWNLOAD_URL = "http://www.boomlings.com/database/downloadGJLevel22.php"
+
+
+def download(level_id: int) -> str:
+    """The level's raw (uncompressed) level string, from GD's own server (what the game itself
+    downloads). Used for tools that build the level from a file, e.g. gdsolver's `levelfile=`."""
+    import base64
+    import zlib
+    data = {"secret": SECRET, "levelID": str(level_id), "gameVersion": "22", "binaryVersion": "42"}
+    req = urllib.request.Request(DOWNLOAD_URL, data=urllib.parse.urlencode(data).encode(),
+                                 headers={"User-Agent": ""})
+    with urllib.request.urlopen(req, timeout=30) as r:
+        body = r.read().decode("utf-8", "replace")
+    if body.strip() in ("-1", ""):
+        raise ValueError(f"level {level_id}: the server has no such level")
+    parts = body.split("#")[0].split(":")
+    kv = dict(zip(parts[::2], parts[1::2]))
+    blob = kv.get("4", "")
+    if not blob:
+        raise ValueError(f"level {level_id}: no level data in the reply")
+    if blob.startswith("kS") or blob.startswith("k"):  # some very old levels are stored uncompressed
+        return blob
+    raw = base64.urlsafe_b64decode(blob + "=" * (-len(blob) % 4))
+    return zlib.decompress(raw, 15 + 32).decode("utf-8", "replace")
+
+
 def main(argv: list[str]) -> None:
     p = argparse.ArgumentParser(prog="gdzero levels")
     p.add_argument("--pages", type=int, default=8, help="result pages per tier (10 levels each)")
     p.add_argument("--max-page", type=int, default=60, help="sample pages from 0..max-page")
     p.add_argument("--seed", type=int, default=0)
+    p.add_argument("--tiers", default="",
+                   help='only these tiers, comma-separated (e.g. "easy-demon"); merged into --out')
     p.add_argument("--out", default=str(Path(__file__).resolve().parents[1] / "levels" / "rated.json"))
     a = p.parse_args(argv)
     rng = random.Random(a.seed)
+    only = {t.replace("-", " ").replace("_", " ").strip().lower() for t in a.tiers.split(",") if t.strip()}
+    if only - set(TIER_NAMES):
+        raise SystemExit(f"unknown tier(s): {', '.join(sorted(only - set(TIER_NAMES)))}")
     out: dict[str, list[dict]] = {}
+    path = Path(a.out)
+    if only and path.exists():
+        out = json.loads(path.read_text())["levels"]
     for tier, filters in TIERS:
-        seen: dict[int, dict] = {}
+        if only and tier not in only:
+            continue
+        seen: dict[int, dict] = {l["id"]: l for l in out.get(tier, [])}
         pages = [0] + rng.sample(range(1, a.max_page + 1), a.pages - 1)
         for pg in pages:
             try:
@@ -99,7 +137,6 @@ def main(argv: list[str]) -> None:
         out[tier] = sorted(seen.values(), key=lambda l: -l["likes"])
         print(f"{tier:14s} {len(out[tier]):3d} levels  (e.g. " +
               ", ".join(l["name"] for l in out[tier][:4]) + ")", flush=True)
-    path = Path(a.out)
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + ".tmp")
     tmp.write_text(json.dumps({"fetched": time.strftime("%Y-%m-%d"), "tiers": TIER_NAMES, "levels": out}, indent=1))
