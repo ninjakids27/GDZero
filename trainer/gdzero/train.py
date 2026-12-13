@@ -37,6 +37,7 @@ from .features import TIME_FEATURES, augment, augment_demo
 from .env import Disconnected, GameServer, ShutdownRequested, Step
 from .model import GDPolicy, build_model
 from . import sightread
+from . import rhythm as rhythm_mod
 from .search import Frontier, TimingModel, game_mode, progress_x, replace_retry
 
 
@@ -55,6 +56,7 @@ class Pending:
     logp: float      # log-probability under the behaviour (possibly sticky) policy
     value: float
     logp_pi: float = 0.0  # log-probability under the policy itself
+    rhythm_pen: float = 0.0  # reward lost for a press far from the rhythm (rhythm.py)
 
 
 class Rollout:
@@ -265,6 +267,7 @@ class Trainer:
         self._verifying: int | None = None
         self._prefix_deaths = 0  # replays of a plain frontier cut that died before its end, in a row
         self._branch_ep: int | None = None  # attempt in which clones ran next to player 1
+        self.rhythm = rhythm_mod.from_args(args)
         self.timing = TimingModel()
         self.timing.load_dir(self.run_dir / "demos")
         if self.timing.demos:
@@ -332,7 +335,7 @@ class Trainer:
 
     # ---- acting ---------------------------------------------------------------------
     def act(self, step: Step, key: str, prev_action: int | None,
-            explore: bool = True) -> tuple[int, float, float, float]:
+            explore: bool = True, since_press: float | None = None) -> tuple[int, float, float, float]:
         """Returns (action, log-prob under the behaviour policy, value, log-prob under the policy)."""
         t = time.perf_counter()
         p_hold, value = self.actor.probs_value(step.player, step.objects, step.num_objects)
@@ -353,6 +356,10 @@ class Trainer:
             if rho > 0:
                 mu = rho * prev_action + (1.0 - rho) * p_hold
                 self._sticky_steps += 1
+        if prev_action == 0:
+            # Soft click rhythm: a press far faster (or much later) than a human's is made less
+            # (more) likely. It changes mu only, so PPO's ratio accounts for it like sticky moves.
+            mu = rhythm_mod.nudge(mu, since_press, self.rhythm)
         mu = min(max(mu, 1e-6), 1 - 1e-6)
         action = int(self.rng.random() < mu)
         p = min(max(p_hold, 1e-6), 1 - 1e-6)
@@ -1033,7 +1040,7 @@ class Trainer:
                             self._verifying = step.episode
                             self.search_counts["verify"] += 1
                         elif self.frontier is not None and self.frontier.actions is not None:
-                            m = self.frontier.mutate(self.rng, dps) if self.rng.random() < a.frontier_mutate else None
+                            m = self.frontier.mutate(self.rng, dps, rhythm=self.rhythm) if self.rng.random() < a.frontier_mutate else None
                             self._mutated = m is not None
                             self._prefix = m if m is not None else self.frontier.rewind(self.rng, dps)
                             self.search_counts["mutate" if self._mutated else "rewind"] += 1
@@ -1085,6 +1092,7 @@ class Trainer:
                             key, step.x, from_start=not step.practice and self._bp_episode != step.episode)
                     if step.won:
                         reward += a.win_bonus
+                    reward -= pending.rhythm_pen
                     self.ep_return += reward
                     self.rollout.add(pending, reward, done=step.terminal)
                 pending = None
@@ -1244,8 +1252,14 @@ class Trainer:
                                                          exact_attempts=stats.attempts, exact_inputs=len(acts), exact_by=how)
                                     print(f"[gdzero] {key}: full run found after "
                                           f"{self.campaign.minutes(step.level.level_id):.1f} min on this level", flush=True)
+                                rh = rhythm_mod.stats(np.asarray(acts), TICKS_PER_SECOND / max(1, frame_skip), self.rhythm)
+                                print(f"[gdzero] {key}: click rhythm {rh['cps']} presses/s, "
+                                      f"{rh['fast'] * 100:.0f}% of seconds with 11+, {rh['slow'] * 100:.0f}% with 0-2",
+                                      flush=True)
                                 self._journal("exact", attempts=stats.attempts, inputs=len(acts), by=how,
-                                              search=dict(self.search_counts))
+                                              search=dict(self.search_counts), rhythm=rh,
+                                              rhythm_args=dict(target=self.rhythm.target, sigma=self.rhythm.sigma,
+                                                               weight=self.rhythm.weight, reward=self.rhythm.reward))
                             elif step.percent >= 5:
                                 print(f"[gdzero] {key}: frontier (real run from 0%) now reaches {step.percent:.1f}% "
                                       f"({how})", flush=True)
@@ -1387,6 +1401,9 @@ class Trainer:
                 # Frontier exploration by the all-levels model: sample its press probability.
                 p_hold, _ = self.sight_actor.probs_value(sightread.prep_player(raw_player), step.objects,
                                                          step.num_objects)
+                if prev_action == 0:
+                    p_hold = rhythm_mod.nudge(p_hold, rhythm_mod.since_press_list(
+                        self._ep_actions, TICKS_PER_SECOND / max(1, frame_skip)), self.rhythm)
                 prev_action = int(self.rng.random() < p_hold)
                 if self._ep_tape is not None:
                     self._ep_tape.append(step, prev_action)
@@ -1398,7 +1415,8 @@ class Trainer:
                 if self._random_left <= 0:
                     dps = TICKS_PER_SECOND / max(1, frame_skip)
                     self._random_hold = not self._random_hold
-                    secs = self.timing.sample(game_mode(step.player), self._random_hold, self.rng)
+                    secs = rhythm_mod.sample_timing(self.timing, game_mode(step.player), self._random_hold, self.rng,
+                                                    self.rhythm, rhythm_mod.since_press_list(self._ep_actions, dps))
                     self._random_left = max(1, int(round(secs * dps)))
                 self._random_left -= 1
                 prev_action = int(self._random_hold)
@@ -1414,7 +1432,10 @@ class Trainer:
                 command = P.CMD_RESET if step.tick >= max_ticks else P.CMD_NONE
                 reply(bool(prev_action), command)
                 continue
-            action, logp, value, logp_pi = self.act(step, key, prev_action, explore_attempt)
+            since = rhythm_mod.since_press_list(self._ep_actions, TICKS_PER_SECOND / max(1, frame_skip))
+            action, logp, value, logp_pi = self.act(step, key, prev_action, explore_attempt, since)
+            press_pen = (self.rhythm.reward * self.rhythm.penalty(since)
+                         if action == 1 and prev_action == 0 and since is not None and self.rhythm.reward > 0 else 0.0)
             prev_action = action
             if self._ep_tape is not None:
                 self._ep_tape.append(step, action)
@@ -1423,7 +1444,7 @@ class Trainer:
             self.distiller.record(step, action)
             if not a.eval:
                 pending = Pending(step.episode, step.x, step.player, step.objects, step.num_objects,
-                                  action, logp, value, logp_pi)
+                                  action, logp, value, logp_pi, press_pen)
                 self.global_step += 1
 
             command = self.curriculum.command(step)
@@ -1548,6 +1569,7 @@ class Trainer:
 
 def add_args(p: argparse.ArgumentParser, eval_mode: bool) -> None:
     p.add_argument("--run", default="default", help="run name (folder under --runs-dir)")
+    rhythm_mod.add_args(p)
     p.add_argument("--runs-dir", default="runs")
     p.add_argument("--resume", default=None, help="checkpoint to load (default: <run>/latest.pt if present)")
     p.add_argument("--host", default="127.0.0.1")

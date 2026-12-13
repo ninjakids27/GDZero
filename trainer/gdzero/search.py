@@ -237,9 +237,10 @@ class Frontier:
         back = int(rng.uniform(0.2, max_back) * dps)
         return self.actions[:max(0, len(self.actions) - back)]
 
-    def mutate(self, rng: np.random.Generator, dps: float, tries: int = 20) -> np.ndarray | None:
+    def mutate(self, rng: np.random.Generator, dps: float, tries: int = 20, rhythm=None) -> np.ndarray | None:
         """The whole frontier with one timing change shortly before its death (None if every
-        change tried recently was already used)."""
+        change tried recently was already used). With a rhythm (rhythm.py), a few new candidates
+        are drawn and the one with the more human click rhythm is preferred (softly)."""
         a = self.actions
         n = len(a)
         if n < 4:
@@ -247,6 +248,8 @@ class Frontier:
         window = int(min(8.0, 2.0 + self.fails / 150.0) * dps)
         lo = max(1, n - window)
         edges = np.nonzero(a[lo:] != a[lo - 1:n - 1])[0] + lo  # i where a[i] != a[i-1]
+        want = rhythm.k if rhythm is not None and rhythm.weight > 0 else 1
+        cands: list[tuple[int, np.ndarray]] = []
         for _ in range(tries):
             b = a.copy()
             if len(edges) == 0 or rng.random() < 0.25:
@@ -264,7 +267,15 @@ class Frontier:
                 else:
                     b[max(0, i + d):i] = a[i]  # earlier
             sig = hash(b[lo:].tobytes())
-            if sig not in self.tried:
-                self.tried.add(sig)
-                return b
-        return None
+            if sig not in self.tried and all(sig != c[0] for c in cands):
+                cands.append((sig, b))
+                if len(cands) >= want:
+                    break
+        if not cands:
+            return None
+        i = 0
+        if len(cands) > 1:
+            ctx = max(0, lo - int(dps))  # the second before the window counts for the rhythm too
+            i = rhythm.choose([rhythm.cost(b[ctx:], dps) for _, b in cands], rng)
+        self.tried.add(cands[i][0])
+        return cands[i][1]

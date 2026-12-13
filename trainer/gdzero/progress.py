@@ -155,6 +155,9 @@ def snapshot(runs: Path) -> str:
         lines.append(f"{'all harvest':<14} {eta['levels_left']} levels left at {eta['rate'] * 60:.1f} levels/h "
                      f"-> done in ~{hm(left)} (at the current tiers' pace; demons are slower)")
     lines += archbench_lines(runs / "archbench.log")
+    for st in sorted(runs.glob("*/status.txt")):
+        if (st.parent / "harvest.pid").exists() and time.time() - st.stat().st_mtime < 24 * 3600:
+            lines += ["", st.read_text().strip()]
     if (runs / "study" / "state.json").exists():
         from .study import status_text  # lazy: study imports this module
         try:

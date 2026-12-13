@@ -96,7 +96,10 @@ def plan_gen1() -> list[dict]:
         evaluate(name, prio=p - 10)
     train("T-all-s1", seed=1, prio=82)
     evaluate("T-all-s1", prio=72)
-    return jobs
+    # Trimmed Dec 13 (user: less time on the study, more on harvesting): the baseline, the data-scaling jobs and
+    # the first correction round stay; the second round, the architectures and the seed replicate are dropped.
+    dropped = {"collect-c2-0", "collect-c2-1", "T-c2", "eval-T-c2", "T-all-s1", "eval-T-all-s1"}
+    return [j for j in jobs if j["name"] not in dropped and not j["name"].startswith(("A-", "eval-A-"))]
 
 
 PLANS = {"gen1": plan_gen1}

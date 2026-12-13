@@ -79,6 +79,36 @@ tools/autopilot.sh --gd-only --port 27990 --run x    # GD only (verify / exam)
 
 `tools/env.sh` holds the paths (venv Python, Steam, Proton, Steam Linux Runtime).
 
+**gdsolver as a run finder** ([gdsolver](https://github.com/gdsolver/gdsolver), MIT: a
+reachability DP over its own model of GD's physics, the game verifies every plan). It runs in its own
+GD (game folder and Wine prefix copied to `~/GDSolver`, only gdsolver in its mods folder):
+
+```sh
+tools/linux/gdsolver-gd.sh setup <gdsolver.solver.geode>     # once (release asset, check its .sha256)
+cd trainer && ../.venv/bin/python -m gdzero gdsolve --tag T --levels 63724244,52789466   # solve (ETA shown)
+../.venv/bin/python -m gdzero gdimport --tag T                # -> runs/gdsolver-demos/demos/*.npz
+```
+
+`gdsolve` downloads each level from GD's server, solves it with `dpinputgrid=4` (button changes every
+4th tick) within `--minutes`, and logs time and click rhythm to `runs/gdsolver/<tag>.csv`. `gdimport`
+turns each 240 Hz plan into our 4-tick decisions (each grid phase, or "any press in the window"),
+replays them in our mod, repairs the spot where the best one dies, and records the winning run as a
+verified demo.
+
+**Native solving (`gdsolve --native`, our fork of their DP).** Their GD only exports the level (stopped at
+its first solver call, ~30 s); the solve runs on Linux in our fork of their DP (`leveldp`, built with
+`tools/linux/gdsolver-gd.sh build-fork`; patch `tools/linux/gdsolver-fork.patch` on v0.10.0). The fork adds
+`--gridpressphase 0` (the 4-tick grid on the *press* tick, after each mode's input latency: every edge on
+a tick % 4 == 0, so a plan is one of our runs as it stands) and `--rhythm W` (each press start costs
+W x the rhythm.py bell-curve penalty in the route score the DP's dedupe keeps the cheapest of; `gdsolve
+--rhythm`, default 32). Stereo Madness and Back On Track: solved in under a minute, won in our GD on the
+first replay, no repairs; Stereo Madness at 2.4 presses/s with 3% of seconds at 11+ (16% without).
+
+**Click rhythm** (`gdzero/rhythm.py`, train flags `--rhythm-*`): a soft preference for ~4.5 presses/s.
+The random explorer, the mutations, the PPO policy's sampling (behaviour policy, accounted for in
+PPO's ratio) and the sight-reader explorer are nudged toward it, and the policy's reward loses a little
+per press far from it. Nothing is forbidden. `--rhythm-weight 0 --rhythm-reward 0` turns it off.
+
 **Generalisation study** (unattended, ~1 day): `cd trainer && ../.venv/bin/python -m gdzero study`
 trains sight-readers (data scaling, architectures, DAgger corrections) and scores each on the
 20 held-out levels with `gdzero assist` (interventions per minute; 0 = sight-read). It starts

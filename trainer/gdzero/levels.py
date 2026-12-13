@@ -75,6 +75,32 @@ def search(filters: dict, page: int) -> list[dict]:
     return _parse(body)
 
 
+DOWNLOAD_URL = "http://www.boomlings.com/database/downloadGJLevel22.php"
+
+
+def download(level_id: int) -> str:
+    """The level's raw (uncompressed) level string, from GD's own server (what the game itself
+    downloads). Used for tools that build the level from a file, e.g. gdsolver's `levelfile=`."""
+    import base64
+    import zlib
+    data = {"secret": SECRET, "levelID": str(level_id), "gameVersion": "22", "binaryVersion": "42"}
+    req = urllib.request.Request(DOWNLOAD_URL, data=urllib.parse.urlencode(data).encode(),
+                                 headers={"User-Agent": ""})
+    with urllib.request.urlopen(req, timeout=30) as r:
+        body = r.read().decode("utf-8", "replace")
+    if body.strip() in ("-1", ""):
+        raise ValueError(f"level {level_id}: the server has no such level")
+    parts = body.split("#")[0].split(":")
+    kv = dict(zip(parts[::2], parts[1::2]))
+    blob = kv.get("4", "")
+    if not blob:
+        raise ValueError(f"level {level_id}: no level data in the reply")
+    if blob.startswith("kS") or blob.startswith("k"):  # some very old levels are stored uncompressed
+        return blob
+    raw = base64.urlsafe_b64decode(blob + "=" * (-len(blob) % 4))
+    return zlib.decompress(raw, 15 + 32).decode("utf-8", "replace")
+
+
 def main(argv: list[str]) -> None:
     p = argparse.ArgumentParser(prog="gdzero levels")
     p.add_argument("--pages", type=int, default=8, help="result pages per tier (10 levels each)")

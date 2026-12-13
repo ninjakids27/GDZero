@@ -1,0 +1,147 @@
+diff --git a/dp/src/dp/cli.hpp b/dp/src/dp/cli.hpp
+index 1706ce6..a22a9ef 100644
+--- a/dp/src/dp/cli.hpp
++++ b/dp/src/dp/cli.hpp
+@@ -2219,6 +2219,12 @@ inline int cliMainOnce(int argc, char** argv) {
+         if (!std::strcmp(argv[i], "--keyxqfly")) g_keyXqFly = std::atof(argv[i + 1]);
+         if (!std::strcmp(argv[i], "--minpulse")) g_minPulse = std::atoi(argv[i + 1]);
+         if (!std::strcmp(argv[i], "--inputgrid")) g_inputGrid = std::atoi(argv[i + 1]);
++        if (!std::strcmp(argv[i], "--gridpressphase")) g_gridPressPhase = std::atoi(argv[i + 1]);   // GDZero fork
++        if (!std::strcmp(argv[i], "--rhythm")) {   // GDZero fork: W[,target,sigma]
++            double w = 0, tg = 4.5, sg = 2.5;
++            std::sscanf(argv[i + 1], "%lf,%lf,%lf", &w, &tg, &sg);
++            g_rhythmW = (int)w; g_rhythmTarget = tg; g_rhythmSigma = sg > 0 ? sg : 2.5;
++        }
+         if (!std::strcmp(argv[i], "--wavepulse")) g_wavePulse = std::atoi(argv[i + 1]);   // the wave-behaviour option
+         if (!std::strcmp(argv[i], "--shipvq")) g_shipVq = std::atof(argv[i + 1]);
+         if (!std::strcmp(argv[i], "--snaplog")) snapLogPath = argv[i + 1];
+diff --git a/dp/src/dp/model.hpp b/dp/src/dp/model.hpp
+index eb297d2..56feaa7 100644
+--- a/dp/src/dp/model.hpp
++++ b/dp/src/dp/model.hpp
+@@ -704,7 +704,7 @@ inline void fireAutoTriggers(const std::vector<State>& frontier, long long t) {
+ inline bool edgeLocked(const State& s, int gridNow, long long t) {
+     return (g_minPulse > 1 && (int)s.edgeAge + 1 < g_minPulse)
+            || (g_wavePulse > 1 && s.mode == 4 && (int)s.edgeAge + 1 < g_wavePulse)   // --wavepulse
+-           || (gridNow > 1 && (t % gridNow) != 0);
++           || offGridTick(s.mode, gridNow, t);
+ }
+ // May `s` take `input` on tick t? Not a change the button cannot make (edgeLocked), and not an edge
+ // on a tick GD cannot put one (--latgap, frames.hpp g_latGap: s.latLock). A search that steps an
+@@ -720,6 +720,14 @@ inline bool inputAllowed(const State& s, int input, int gridNow, long long t) {
+ // for the robot's hover, before anything else would set it), --minpulse's edge age, and --latgap's
+ // lock (a mode with latency 2 entered from one without).
+ inline void noteInput(const State& prev, State& c, int input) {    c.action = (uint8_t)input;
++    if (g_rhythmW > 0) {   // --rhythm (GDZero fork)
++        if (input == 1 && prev.action != 1) {
++            c.tight = (uint16_t)std::min(0xffff, (int)c.tight + rhythmCost((int)prev.pressAge));
++            c.pressAge = 0;
++        } else {
++            c.pressAge = prev.pressAge >= 0xfffe ? prev.pressAge : (uint16_t)(prev.pressAge + 1);
++        }
++    }
+     if (g_minPulse > 1 || g_wavePulse > 1)
+         c.edgeAge = (input != (int)prev.action) ? 0 : (uint8_t)std::min(254, (int)prev.edgeAge + 1);
+     const auto lat2 = [](uint8_t m) { return m == 1 || m == 3; };
+diff --git a/dp/src/dp/reset.hpp b/dp/src/dp/reset.hpp
+index 9db523c..f2b3aea 100644
+--- a/dp/src/dp/reset.hpp
++++ b/dp/src/dp/reset.hpp
+@@ -736,6 +736,10 @@ inline void resetInvocationState() {
+     g_minPulse = 0;
+     g_wavePulse = 0;
+     g_inputGrid = 0;
++    g_gridPressPhase = -1;
++    g_rhythmW = 0;
++    g_rhythmTarget = 4.5;
++    g_rhythmSigma = 2.5;
+     g_gridGroundPress = false;
+     g_gridGroundPressCube = false;
+     g_gridRingPress = false;
+diff --git a/dp/src/dp/search_census.hpp b/dp/src/dp/search_census.hpp
+index 0e76d77..73cf8bd 100644
+--- a/dp/src/dp/search_census.hpp
++++ b/dp/src/dp/search_census.hpp
+@@ -57,6 +57,31 @@ inline bool g_twinAudit = false;
+ // left with no child by the rule.
+ inline int g_minPulse = 0;
+ inline int g_inputGrid = 0;
++// --gridpressphase P (GDZero fork; off = -1, upstream behaviour): the grid is on the PRESS tick, not the
++// effect tick: the button may change on tick t only when (t - latency(mode) - P) % K == 0, latency 2 for
++// the ship and the UFO (modes 1 and 3) and 1 for the others, the latency the plan writer subtracts
++// (cli.hpp, search_dp.hpp latOf). With K = 4 and P = 0 every written edge lands on a tick % 4 == 0:
++// GDZero's agent decides once every 4 ticks, starting at tick 0, so such a plan is one of its runs.
++inline int g_gridPressPhase = -1;
++// --rhythm W[,target,sigma] (GDZero fork; W = 0 off): a soft PREFERENCE for a human click rhythm, not a rule. Every press
++// start adds W * min(8, z^2 / 2) to the route's State::tight, z = (240 / ticks since the last press - target) / sigma
++// (presses per second; default 4.5 and 2.5, GDZero's rhythm.py): a 15-per-second flutter costs 8W, a press at 4.5/s 0.
++// The frontier is then stepped cheapest route first (as --wavetoggle), so the dedupe keeps the calmer route into a cell
++// and the goal pick prefers it.
++inline int g_rhythmW = 0;
++inline double g_rhythmTarget = 4.5, g_rhythmSigma = 2.5;
++inline int rhythmCost(int ticksSincePress) {
++    if (g_rhythmW <= 0 || ticksSincePress >= 0xffff) return 0;
++    const double rate = 240.0 / (double)(ticksSincePress + 1);
++    const double z = (rate - g_rhythmTarget) / g_rhythmSigma;
++    return (int)(g_rhythmW * std::min(8.0, 0.5 * z * z) + 0.5);
++}
++inline bool offGridTick(uint8_t mode, int grid, long long t) {
++    if (grid <= 1) return false;
++    if (g_gridPressPhase < 0) return (t % grid) != 0;
++    const long long p = t - ((mode == 1 || mode == 3) ? 2 : 1) - g_gridPressPhase;
++    return ((p % grid) + grid) % grid != 0;
++}
+ // --gridgroundpress (off; design v4 S2): the grid (--inputgrid / --gridmap) does not lock the button of a GROUNDED state, nor of a cube with a landing within reach (search_dp.hpp landingNear, the air press
+ // child --airpress keeps): the press on the landing tick is a GD jump too. The grid is a search restriction (fewer children), and the census (notes p9_refwatch_census) found it drops the child such a jump needs:
+ // the layo plan of lv11 jumps at t=1075 (from the ground) and t=2101 (on the landing tick), lv22's at t=261, odd ticks under --inputgrid 2, and a rung that keeps the grid has no lineage with that jump.
+diff --git a/dp/src/dp/search_dp.hpp b/dp/src/dp/search_dp.hpp
+index 40e37de..4f5c90f 100644
+--- a/dp/src/dp/search_dp.hpp
++++ b/dp/src/dp/search_dp.hpp
+@@ -2737,7 +2737,7 @@ inline int searchLayers(E& e, const Rules& rules, SearchResult& out) {
+         };
+         // The grid this state's button is held to on this tick: the layer's, or none where --gridgroundpress / --gridringpress unlock it.
+         auto gridOf = [&](const State& s, bool count = false) -> int {
+-            if (gridNow > 1 && (K.t % gridNow) != 0) {
++            if (offGridTick(s.mode, gridNow, K.t)) {
+                 if (g_gridGroundPress && ((s.grounded && (!g_gridGroundPressCube || s.mode == 0)) || (s.mode == 0 && landingNear(s)))) return 1;
+                 if (g_gridRingPress && ringNear(s)) { if (count) g_gridRingFreed.fetch_add(1, std::memory_order_relaxed); return 1; }
+             }
+@@ -3038,6 +3038,10 @@ inline int searchLayers(E& e, const Rules& rules, SearchResult& out) {
+                 auto pressedFrom = [&](const Child& rel) {
+                     Child k = rel;
+                     k.s.action = 1;
++                    if (g_rhythmW > 0 && p.action != 1) {   // --rhythm (GDZero fork): `rel` is the release, a press start here
++                        k.s.tight = (uint16_t)std::min(0xffff, (int)k.s.tight + rhythmCost((int)p.pressAge));
++                        k.s.pressAge = 0;
++                    }
+                     if (g_minPulse > 1 || g_wavePulse > 1)   // --wavepulse reads edgeAge too
+                         k.s.edgeAge = (p.action != 1)
+                                           ? 0 : (uint8_t)std::min(254, (int)p.edgeAge + 1);
+@@ -4284,8 +4288,9 @@ inline int searchLayers(E& e, const Rules& rules, SearchResult& out) {
+         // --wavetidy / --wavetoggle: the next layer is stepped tidiest route first, so the first-accepted-wins dedupe
+         // of its children keeps the tidier route into a cell. Stable: equal scores keep the order they had.
+         // Only in a layer that has a wave in it: elsewhere the order is the one it was, and so is the cap's stride.
+-        if ((g_waveTidy > 0.0 || g_waveToggle > 0)
+-            && std::any_of(nxt.begin(), nxt.end(), [](const State& s) { return s.mode == 4; }))
++        if (g_rhythmW > 0
++            || ((g_waveTidy > 0.0 || g_waveToggle > 0)
++                && std::any_of(nxt.begin(), nxt.end(), [](const State& s) { return s.mode == 4; })))
+             std::stable_sort(nxt.begin(), nxt.end(),
+                              [](const State& a, const State& b) { return a.tight < b.tight; });
+         // --canonorder / --canonorder-y (modifiers.hpp): the frontier in a canonical order, a function of the set of states and not of how it was built
+diff --git a/dp/src/dp/state.hpp b/dp/src/dp/state.hpp
+index 9bc8c6c..9f17465 100644
+--- a/dp/src/dp/state.hpp
++++ b/dp/src/dp/state.hpp
+@@ -1401,6 +1401,10 @@ struct State {
+     uint8_t collOn = 0;
+     // --tapedgekey: bit = chain Tap slot, set while the newest edge that Tap heard was a press (game_event.hpp g_tapEdgeKey); 0 without the switch. Seeded by the anchor with tapN. In the tail padding: sizeof is as it was.
+     uint8_t tapDown = 0;
++    // --rhythm (GDZero fork, search_census.hpp g_rhythmW): ticks since player 1's button was last pressed (0 = pressed on this
++    // tick), saturating at 65534; 65535 = never / not tracked. Written only while the flag is on. Not in the key. At the END
++    // on purpose (positional State{...}); in the tail padding: sizeof is as it was.
++    uint16_t pressAge = 0xffff;
+ };
+ 
+ 

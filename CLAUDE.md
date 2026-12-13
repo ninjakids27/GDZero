@@ -530,6 +530,32 @@ Newest last. Fake-game numbers come from `tools/experiment.sh` (8 min, one level
 
 ## Status / start of next session (updated Dec 12, ~20:30)
 
+- **Solver harvest (Dec 13 evening, running unattended, ETA Mon ~04:50).** `gdzero solveharvest` (`solveharvest.py`,
+  icons via `tools/linux/harvest.sh install`; `--status`, `--stop`): our gdsolver fork (`~/GDSolver/fork`, patch in
+  `tools/linux/gdsolver-fork.patch`, build with `gdsolver-gd.sh build-fork`: `--gridpressphase 0` puts presses on our
+  4-tick grid, `--rhythm W` = press-rate cost in the DP) solves each level natively (`gdsolve --native`: the solver GD
+  only exports the level, `leveldp` runs outside Wine; keep `--start`), then `gdimport` replays the plan in our GD
+  (port 27990) and records a demo in `runs/solver-harvest/demos`. Results in `runs/solver-harvest/harvest.csv`. First
+  2 h: 62 levels, 31 demos (Cataclysm, Sonic Wave among them), every level solved; the losses are imports: either one
+  spot at 75-86% (the repair budget of 150 runs out; next: hand those to frontier search from the plan's good prefix)
+  or a wrong model from 0-10% (insane demons 0/6). The study was trimmed to 13 jobs (no A-*, c2 or seed replicate).
+  Laptop: a partial upgrade broke clang/system cmake (`sudo pacman -Syu`); the fork builds with pip cmake + g++.
+- **Click rhythm + gdsolver (Dec 13 afternoon, user's request).** (1) `rhythm.py`: soft bell-curve preference
+  on the instantaneous press rate (target 4.5/s, sigma 2.5): explorer timings and mutations pick among k=4
+  candidates by it, PPO behaviour mu and the sight-reader explorer get their press odds nudged (mu only, so the
+  PPO ratio stays right), reward -0.01*penalty per press. The 62 study demos had 21% of seconds with 11+ presses;
+  the random explorer itself presses only ~0.9/s, the spam comes from per-decision sampling. Fake A/B (302-304,
+  8 min, 1 sample each): on 4.3/5.1/4.3 presses/s and 0% of seconds with 11+, vs off 9.3/4.2/8.5 and 53/16/47%;
+  exact run at attempt 389/479/264 vs 92/637/107 (likely slower search; noisy). Journal `exact` rows carry
+  `rhythm` stats. Press starts undercount holds (a cube hold re-jumps on landing): a converted gdsolver run read
+  0.88 presses/s. (2) gdsolver (MIT, reachability DP + its own GD physics model, 193k lines; NOT vendored):
+  release v0.10.0 .geode runs under Proton in its own GD copy + prefix (`tools/linux/gdsolver-gd.sh`, ~/GDSolver).
+  Stereo Madness solved cold in 75 s (9.75 presses/s, median press 2 ticks: cursed); with cfg `dpinputgrid=4`
+  4.42 presses/s, 609/748 edges on one 4-tick phase (not ours; the loop lifts the grid for repairs).
+  `gdzero gdsolve` (download level -> autorun.cfg with `levelfile=` -> result.txt) and `gdzero gdimport`
+  (plan -> 4-tick candidates -> replay in our GD port 27990 -> repair -> recorded demo in
+  runs/gdsolver-demos). First import: Namice solved in 9.6 min (harvest 8.6 on Windows), imported in 3.2 min
+  (13 replays, 5 repairs). Trial of 9 levels (4 harvested, 5 the harvest failed) in runs/gdsolver/trial9.csv.
 - **Study restarted Dec 13 ~11:48 with speedups (user: "running really slowly").** (1) `model.encoder_layer`:
   the transformer's encoder layer written out (same weights, outputs equal to 1e-9): PyTorch's attention path on
   the RX 6700S was 20 ms vs 8 ms for plain softmax(QK^T)V. (2) fp16 autocast + GradScaler where bf16 isn't native

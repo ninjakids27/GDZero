@@ -39,6 +39,9 @@ def main() -> None:
     sub.add_parser("plot", help="charts: time to beat each level by difficulty (docs/figures)", add_help=False)
     sub.add_parser("study", help="the generalisation study: trains sight-readers, evaluates them on held-out "
                    "levels, ETA in --status, evidence in --report", add_help=False)
+    sub.add_parser("gdsolve", help="find exact runs with gdsolver (reachability DP) in its own GD", add_help=False)
+    sub.add_parser("gdimport", help="turn gdsolver solutions into verified demos (replayed in our mod)", add_help=False)
+    sub.add_parser("solveharvest", help="unattended harvest: native DP solve + import into verified demos", add_help=False)
     sub.add_parser("bridge", help="Linux: lets GD's pause-menu buttons start the trainer (systemd service)",
                    add_help=False)
     sub.add_parser("report", help="campaign tables for docs/architecture.tex (from journal.jsonl)", add_help=False)
@@ -57,6 +60,18 @@ def main() -> None:
     if len(sys.argv) > 1 and sys.argv[1] == "archbench":
         from . import archbench
         archbench.main(sys.argv[2:])
+        return
+    if len(sys.argv) > 1 and sys.argv[1] == "solveharvest":
+        from . import solveharvest
+        solveharvest.main(sys.argv[2:])
+        return
+    if len(sys.argv) > 1 and sys.argv[1] == "gdimport":
+        from . import gdimport
+        gdimport.main(sys.argv[2:])
+        return
+    if len(sys.argv) > 1 and sys.argv[1] == "gdsolve":
+        from . import gdsolve
+        gdsolve.main(sys.argv[2:])
         return
     if len(sys.argv) > 1 and sys.argv[1] == "assist":
         from . import assist
