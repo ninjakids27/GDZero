@@ -34,7 +34,7 @@ import torch
 import torch.nn.functional as F
 
 from . import protocol as P
-from .model import build_model
+from .model import build_model, history_features
 
 HOLD_FEATURE = 15  # player[15]: button currently held (see Observation.cpp)
 CONFIG = dict(arch="transformer", d_model=128, layers=3, heads=4, hidden=256, player_dim=P.PLAYER_FEATURES)
@@ -75,17 +75,28 @@ def find_demos(runs_dir: Path) -> dict[str, Path]:
 
 
 class DemoSet:
-    def __init__(self, demos: dict[str, Path], device: torch.device):
+    def __init__(self, demos: dict[str, Path], device: torch.device, clean: bool = False):
+        """clean: train on labels without no-op presses (clean.py); "clean_actions" is always kept."""
+        from .clean import clean_actions
         self.names, self.data = [], []
         for name, path in demos.items():
             with np.load(path) as d:
                 player = torch.as_tensor(prep_player(d["player"]), device=device)
+                cleaned = clean_actions(d["player"], d["actions"]).astype(np.int64)
                 self.data.append(dict(
                     player=player,
                     objects=torch.as_tensor(d["objects"], dtype=torch.float16, device=device),
                     n=torch.as_tensor(d["num_objects"].astype(np.int64), device=device),
-                    actions=torch.as_tensor(d["actions"].astype(np.int64), device=device)))
+                    actions=torch.as_tensor(cleaned if clean else d["actions"].astype(np.int64), device=device),
+                    clean_actions=torch.as_tensor(cleaned, device=device)))
             self.names.append(name)
+        self.history: list[int] = []  # set per model (config "history")
+
+    def rows(self, d: dict, j: torch.Tensor) -> torch.Tensor:
+        """Player input rows at indices j of one run, with frame history if self.history."""
+        if not self.history:
+            return d["player"][j]
+        return history_features(d["player"], j, self.history)
 
     def __len__(self) -> int:
         return len(self.data)
@@ -98,8 +109,8 @@ class DemoSet:
             d = self.data[levels[li]]
             k = int((pick == li).sum())
             j = torch.randint(0, len(d["actions"]), (k,), generator=gen).to(d["actions"].device)
-            ps.append(d["player"][j]); os_.append(d["objects"][j]); ns.append(d["n"][j]); acts.append(d["actions"][j])
-        return torch.cat(ps), torch.cat(os_).float(), torch.cat(ns), torch.cat(acts)
+            ps.append(self.rows(d, j)); os_.append(d["objects"][j]); ns.append(d["n"][j]); acts.append(d["actions"][j])
+        return torch.cat(ps), torch.cat(os_), torch.cat(ns), torch.cat(acts)  # objects fp16
 
 
 @torch.no_grad()
@@ -110,8 +121,12 @@ def evaluate(model, ds: DemoSet, levels: list[int]) -> dict:
     for li in levels:
         d = ds.data[li]
         for s in range(0, len(d["actions"]), 2048):
-            logits, _ = model(d["player"][s:s + 2048], d["objects"][s:s + 2048].float(), d["n"][s:s + 2048])
-            pred, y = logits.argmax(-1), d["actions"][s:s + 2048]
+            j = torch.arange(s, min(s + 2048, len(d["actions"])), device=d["actions"].device)
+            dev = next(model.parameters()).device  # demos may live in RAM
+            with torch.autocast("cuda", dtype=torch.bfloat16, enabled=dev.type == "cuda"):
+                logits, _ = model(ds.rows(d, j).to(dev), d["objects"][s:s + 2048].to(dev).float(),
+                                  d["n"][s:s + 2048].to(dev))
+            pred, y = logits.argmax(-1).cpu(), d["actions"][s:s + 2048].cpu()
             tp += int(((pred == 1) & (y == 1)).sum()); fn += int(((pred == 0) & (y == 1)).sum())
             tn += int(((pred == 0) & (y == 0)).sum()); fp += int(((pred == 1) & (y == 0)).sum())
     model.train()
@@ -121,15 +136,18 @@ def evaluate(model, ds: DemoSet, levels: list[int]) -> dict:
 
 
 def train(model, opt, ds: DemoSet, steps: int, levels: list[int] | None, batch: int, seed: int,
-          duty: float = 1.0, log_every: int = 0) -> float:
+          duty: float = 1.0, log_every: int = 0, amp: bool = False) -> float:
     gen = torch.Generator().manual_seed(seed)
+    dev = next(model.parameters()).device  # the demos may live in RAM (archbench)
     loss_v = 0.0
     model.train()
     for i in range(steps):
         t0 = time.perf_counter()
-        player, objects, n, y = ds.batch(batch, gen, levels)
-        logits, _ = model(player, objects, n)
-        loss = F.cross_entropy(logits, y, label_smoothing=0.05)
+        player, objects, n, y = (t.to(dev, non_blocking=True) for t in ds.batch(batch, gen, levels))
+        objects = objects.float()  # fp16 -> fp32 on the GPU, not the CPU
+        with torch.autocast("cuda", dtype=torch.bfloat16, enabled=amp and player.is_cuda):
+            logits, _ = model(player, objects, n)
+        loss = F.cross_entropy(logits.float(), y, label_smoothing=0.05)
         opt.zero_grad(set_to_none=True)
         loss.backward()
         torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
@@ -189,13 +207,15 @@ def main(argv: list[str]) -> None:
     p.add_argument("--holdout", type=int, default=4)
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--cpu", action="store_true")
+    p.add_argument("--clean", action="store_true", help="train on cleaned labels (clean.py: no-op presses dropped)")
     a = p.parse_args(argv)
     device = torch.device("cuda" if torch.cuda.is_available() and not a.cpu else "cpu")
+    torch.set_num_threads(2)  # torch's default spins a thread per core; the GDs need the CPU
     runs = Path(a.runs_dir)
     out = model_path(runs)
 
     if a.curve:
-        ds = DemoSet(find_demos(runs), device)
+        ds = DemoSet(find_demos(runs), device, clean=a.clean)
         print(f"{len(ds)} levels with exact runs")
         curve(ds, [int(x) for x in a.curve.split(",")], a.steps, a.batch, a.holdout, device, a.seed)
         return
@@ -214,10 +234,12 @@ def main(argv: list[str]) -> None:
         sig = tuple((k, v.stat().st_mtime_ns) for k, v in demos.items())
         if sig != seen:
             seen = sig
-            ds = DemoSet(demos, device)
+            # Demos in RAM, bf16 on the GPU: with 50 levels the demos took ~2 GB of GPU memory and,
+            # next to 4 harvest GDs (Dec 12), pushed the card to 11.7/12 GB, where everything stalls.
+            ds = DemoSet(demos, torch.device("cpu"), clean=a.clean)
             t0 = time.time()
             loss = train(model, opt, ds, a.steps, None, a.batch, a.seed + total_steps,
-                         duty=a.duty if a.watch else 1.0)
+                         duty=a.duty if a.watch else 1.0, amp=True)
             total_steps += a.steps
             ev = evaluate(model, ds, list(range(len(ds))))
             save(model, out, ds.names, total_steps)

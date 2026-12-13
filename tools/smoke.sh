@@ -2,7 +2,7 @@
 # Fast trainer smoke test: short fake levels, small batches, stops the moment the
 # expected log line appears (or on a traceback, or after a time cap).
 #
-#   [LENGTH=6000] [SEED=302] tools/smoke.sh "<regex to wait for>" [cap seconds=90] [trainer args...]
+#   [LENGTH=6000] [SEED=302] [SMOKE_GENERALIST=runs/generalist/generalist.pt] tools/smoke.sh "<regex to wait for>" [cap seconds=90] [trainer args...]
 #   e.g. tools/smoke.sh "found an exact" 60
 #        tools/smoke.sh "campaign: .* moving on" 120 --campaign 300-301 --arch mlp
 #
@@ -12,6 +12,8 @@ want=$1; cap=${2:-90}; shift; shift || true
 port=$((28500 + RANDOM % 400))
 dir=${SMOKE_DIR:-/tmp/gdzero-smoke}
 rm -rf "$dir"; mkdir -p "$dir"
+# SMOKE_GENERALIST=<path to generalist.pt>: use it as the sight-reader (first look + explorer)
+if [ -n "${SMOKE_GENERALIST:-}" ]; then mkdir -p "$dir/generalist"; cp "$SMOKE_GENERALIST" "$dir/generalist/generalist.pt"; fi
 cd "$(dirname "$0")/../trainer" || exit 1
 log="$dir/train.log"
 python -u -m gdzero train --run smoke --runs-dir "$dir" --port "$port" --no-practice \

@@ -4,7 +4,7 @@
 
 A reinforcement-learning agent for Geometry Dash. A Geode mod exposes the game to a Python
 trainer, and the trainer learns a policy on your GPU with PPO. The long-term goal is a model
-that can **sightread**: beat levels it has never seen, from 0%, on its first attempts.
+that can **sightread**: beat levels it has never seen, from 0%, on its first attempts. This is slop coded so don't expect that much out of me for the code quality (._.). The purpose isn't to build a good tool but a proof of concept for RL.
 
 ## How it works
 

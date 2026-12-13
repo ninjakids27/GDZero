@@ -2,7 +2,7 @@
 
 import struct
 
-VERSION = 6
+VERSION = 8
 
 MSG_HELLO = 1
 MSG_STEP = 2
@@ -31,6 +31,9 @@ CMD_CLEAR_CHECKPOINTS = 4
 CMD_PRACTICE_ON = 5
 CMD_PRACTICE_OFF = 6
 CMD_LOAD_LEVEL = 7  # leave this level and open main level <arg> (campaign)
+CMD_SNAPSHOT = 8    # v8: arg = (slots << 16) | window decisions: save up to `slots` states over the
+                    # last `window` inputs of the replay sent with it (released + on the ground)
+CMD_RESTORE = 9     # reply to a terminal step: next attempt starts from slot <arg % taken> (else 0%)
 
 # Training phases shown on the in-game HUD (StatusPayload.phase)
 PHASE_IDLE = 0

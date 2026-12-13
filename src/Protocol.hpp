@@ -8,7 +8,7 @@
 
 namespace gdzero::proto {
 
-constexpr uint32_t kVersion = 6;
+constexpr uint32_t kVersion = 8;
 
 // Message types
 constexpr uint32_t kMsgHello  = 1; // mod -> trainer, sent when a level is entered (no reply)
@@ -51,6 +51,14 @@ enum Command : uint8_t {
     CmdPracticeOn        = 5,
     CmdPracticeOff       = 6,
     CmdLoadLevel         = 7, // leave this level and open main level <ActionPayload.arg> (campaign)
+    // v7, search from snapshots instead of replaying the prefix from 0% each attempt:
+    // v8: multi-slot. arg = (slots << 16) | window: while the inputs sent with this action
+    // play, save up to `slots` states spread over their last `window` decisions (only with the
+    // button released and the player on the ground). Drops the previous slots.
+    CmdSnapshot          = 8,
+    CmdRestore           = 9, // reply to a terminal step: restore slot <arg % slots taken>
+                              // instead of 0% (the next attempt starts at that slot's tick;
+                              // no slot -> a normal reset to 0%)
 };
 
 // Training phase, for the HUD

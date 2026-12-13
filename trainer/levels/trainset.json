@@ -1,0 +1,35 @@
+{
+ "note": "training levels (sanity check of live play vs offline)",
+ "levels": [
+  {
+   "id": 1,
+   "name": "Stereo Madness",
+   "tier": "easy"
+  },
+  {
+   "id": 2,
+   "name": "Back On Track",
+   "tier": "easy"
+  },
+  {
+   "id": 3,
+   "name": "Polargeist",
+   "tier": "normal"
+  },
+  {
+   "id": 35937985,
+   "name": "ANoxia",
+   "tier": "?"
+  },
+  {
+   "id": 31502832,
+   "name": "Destiny",
+   "tier": "harder"
+  },
+  {
+   "id": 132829,
+   "name": "Dorabae easy world",
+   "tier": "?"
+  }
+ ]
+}

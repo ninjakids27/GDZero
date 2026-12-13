@@ -37,7 +37,7 @@ from .features import TIME_FEATURES, augment, augment_demo
 from .env import Disconnected, GameServer, ShutdownRequested, Step
 from .model import GDPolicy, build_model
 from . import sightread
-from .search import Frontier, TimingModel, game_mode, progress_x
+from .search import Frontier, TimingModel, game_mode, progress_x, replace_retry
 
 
 # --------------------------------------------------------------------------------------
@@ -115,8 +115,14 @@ class Trainer:
         self.run_dir = Path(args.runs_dir) / args.run
         self.run_dir.mkdir(parents=True, exist_ok=True)
 
+        if args.legit:
+            # The model that counts (CLAUDE.md "legit"): the sight-reader's architecture and
+            # inputs (no time input, held flag zeroed), started from the generalist's weights.
+            args.time_input = False
         pd = P.PLAYER_FEATURES + (TIME_FEATURES if args.time_input else 0)
-        if args.arch == "mlp":
+        if args.legit:
+            self.model = build_model(dict(sightread.CONFIG)).to(self.device)
+        elif args.arch == "mlp":
             self.model = build_model(dict(arch="mlp", player_dim=pd)).to(self.device)
         else:
             self.model = GDPolicy(args.d_model, args.layers, args.heads, player_dim=pd).to(self.device)
@@ -129,6 +135,11 @@ class Trainer:
             self.load(Path(args.resume))
         elif not args.fresh:
             self._load_latest()
+        if args.legit and self.updates == 0 and not args.resume:
+            self.model = self._new_network()
+            self.opt = torch.optim.Adam(self.model.parameters(), lr=args.lr, eps=1e-5)
+        if args.legit and args.level_budget == 20.0:
+            args.level_budget = 60.0  # no time input: learning a level takes longer than cloning it
         # A resumed model keeps the inputs it was trained with.
         self.time_input = self.model.config.get("player_dim", P.PLAYER_FEATURES) > P.PLAYER_FEATURES
 
@@ -138,7 +149,7 @@ class Trainer:
 
         # Acting uses its own copy of the network (CUDA graph on its own stream) so the game
         # keeps playing while the learner trains in a background thread.
-        self.actor = Actor(self.model.config, self.device)
+        self.actor = Actor(self.model.config, self._actor_device(self.model.config))
         self.actor.load_from(self.model)
         pd = self.model.config.get("player_dim", P.PLAYER_FEATURES)
         self.rollout = Rollout(args.rollout, pd)
@@ -189,20 +200,39 @@ class Trainer:
         self.sight_actor: Actor | None = None
         self._sight_mtime = 0
         self._sight_due = False
+        self._sight_policy = False
+        self._frontier_gain_t = time.time()  # last frontier improvement (harvest: keep going while it moves)  # the pending first look is by the policy (--policy-first-look)
         self._sight_episode: int | None = None
+        self._sight_explore_ep: int | None = None  # frontier attempt explored by the sight-reader
+        # Search snapshots (protocol v7, --snapshots N): a frontier cut is saved in the game
+        # and the next N attempts restart there instead of replaying it from 0%.
+        self._snap: dict | None = None      # prefix (inputs before it), attempts left, frontier x
+        self._snap_cmd = 0                  # CMD_SNAPSHOT arg to send with the next prefix (0 = none)
+        self._snaps_off: str | None = None  # level where snapshot runs didn't replay: plain search
+        self._restore_sent = False          # the last terminal reply asked for a restore
+        self._restored_ep: int | None = None
         # Campaign over several levels (campaign.py) and what the in-game HUD shows.
         if args.campaign == "ladder" and not args.eval:
             self.campaign = Ladder(self.run_dir, Path(args.ladder_file), per_tier=args.ladder_per_tier,
                                    pass_frac=args.ladder_pass, rounds=args.ladder_rounds,
-                                   minutes=[float(m) for m in args.ladder_minutes.split(",")], seed=args.ladder_seed)
+                                   minutes=[float(m) for m in args.ladder_minutes.split(",")], seed=args.ladder_seed,
+                                   start=args.ladder_start, shard=args.ladder_shard, harvest=args.harvest,
+                                   harvest_max_tier=args.harvest_max_tier)
             print(f"[gdzero] ladder: tier {self.campaign.tier_name}, level {self.campaign.current}", flush=True)
         else:
             self.campaign = Campaign(self.run_dir, parse_levels(args.campaign)) if args.campaign and not args.eval else None
         self._requested: int | None = None        # level last asked for with CMD_LOAD_LEVEL
         self._load_level: int | None = None       # level to ask the mod to open next
         self.model_best: dict[str, float] = defaultdict(float)  # best greedy run from 0%
+        # Best-exam weights (--exam-restore): PPO updates swung legit exams 75% -> 10% and back
+        # (Dec 12, Stereo Madness); keep the weights of the best exam and go back to them when
+        # exams stay far below it. key -> (pct, CPU state_dict of the network that scored it).
+        self._best_exam: dict[str, tuple[float, dict]] = {}
+        self._exam_regress: dict[str, int] = defaultdict(int)
+        self._restore_pending: str | None = None
         self.frontier_pct = 0.0
         self._last_status = 0.0
+        self._last_progress = 0.0
         self.retries: dict[str, int] = defaultdict(int)
         self._random_ep: int | None = None
         self._random_left = 0
@@ -375,6 +405,8 @@ class Trainer:
             player = augment_demo(player, demo.frame_skip)  # demo recorded before time inputs
         elif not self.time_input:
             player = player[:, :P.PLAYER_FEATURES]
+        if self.args.legit:
+            player = sightread.prep_player(player)
         self._demo = {
             "player": torch.as_tensor(np.asarray(player, np.float16), device=dev),
             "objects": torch.as_tensor(demo.objects, device=dev),
@@ -430,6 +462,7 @@ class Trainer:
         self.model.train()
         t_start = time.time()
         acc, steps, loss = 0.0, 0, 0.0
+        best_acc, best_at = 0.0, 0
         for steps in range(1, self.args.bc_pretrain_steps + 1):
             t0 = time.perf_counter()
             loss = self._bc_step(demo, self.args.bc_batch)
@@ -440,6 +473,10 @@ class Trainer:
                 self.model.train()
                 if acc >= 1.0:  # every input reproduced: a greedy run replays the demo exactly
                     break
+                if acc > best_acc + 0.001:
+                    best_acc, best_at = acc, steps
+                elif self.args.legit and steps - best_at >= 3000:
+                    break  # no clock: 100% is out of reach, stop once accuracy plateaus
         self.model.eval()
         acc = self._demo_accuracy(demo)
         self._bc_loss = loss
@@ -506,15 +543,84 @@ class Trainer:
                     if not self.backplay.done else "AI plays the whole run: waiting for a clean exam")
         else:
             phase, line = P.PHASE_FRONTIER, f"searching for a full run: real run reaches {frontier:.0f}%"
+        ladder = self.campaign if isinstance(self.campaign, Ladder) else None
+        if ladder is not None and ladder.harvest and not self.args.eval:
+            line = self._harvest_line(ladder, frontier)
         beaten, total = (self.campaign.beaten, self.campaign.total) if self.campaign else (0, 0)
         return GameServer.status(phase, stats.best, frontier, takeover, model, stats.attempts,
                                  beaten, total, line)
+
+    def _harvest_line(self, ladder: Ladder, frontier: float) -> str:
+        """One ASCII line for GD's HUD and the log: harvest progress + this level's search."""
+        from .progress import bar
+        done = sum(r["status"] in ("harvested", "failed") for r in ladder.levels.values())
+        lid = ladder.current
+        mins, lim = ladder.minutes(lid), ladder.skip_minutes(lid)
+        return (f"harvest {bar(done / max(1, ladder.pool_total), 10)} {ladder.beaten}/{ladder.pool_total} | "
+                f"{ladder.tier_name} {bar(mins / max(1e-9, lim), 6)} {mins:.0f}/{lim:g} min | run {frontier:.0f}%")[:95]
 
     def _journal(self, event: str, **data) -> None:
         """A milestone for <run>/journal.jsonl (campaign only): `python -m gdzero report` turns
         the journal into the tables of docs/architecture.tex without anyone watching the log."""
         if self.campaign is not None and self._level_id in self.campaign:
             self.campaign.log(self._level_id, event, **data)
+
+    # ---- best-exam weights (--exam-restore) -------------------------------------------
+    def _best_exam_path(self, key: str) -> Path:
+        return self.run_dir / f"best_exam_{self._safe(key)}.pt"
+
+    def _exam_result(self, key: str, pct: float) -> None:
+        """After a failed exam: keep the scoring weights if they are the level's best; after
+        --exam-restore exams in a row below half the best, schedule going back to them."""
+        if self.args.exam_restore <= 0:
+            return
+        if key not in self._best_exam:
+            path = self._best_exam_path(key)
+            if path.exists():  # from before a restart
+                try:
+                    data = torch.load(path, map_location="cpu", weights_only=False)
+                    if data.get("config") == self.model.config:
+                        self._best_exam[key] = (float(data["pct"]), data["model"])
+                except Exception as e:
+                    print(f"[gdzero] {key}: could not read {path.name} ({e})", flush=True)
+        best = self._best_exam.get(key, (0.0, None))[0]
+        if pct > best + 0.05:
+            # The actor is frozen during exams, so its weights are exactly the ones that scored.
+            state = {k: v.detach().to("cpu", copy=True) for k, v in self.actor.model.state_dict().items()}
+            self._best_exam[key] = (pct, state)
+            self._exam_regress[key] = 0
+            path = self._best_exam_path(key)
+            tmp = path.with_name(path.name + ".tmp")
+            try:
+                torch.save({"model": state, "pct": pct, "config": self.model.config}, tmp)
+                replace_retry(tmp, path)
+            except Exception as e:  # never let a save stop the acting loop
+                print(f"[gdzero] {key}: could not save {path.name} ({e})", flush=True)
+            return
+        if pct < 0.5 * best:
+            self._exam_regress[key] += 1
+            if self._exam_regress[key] >= self.args.exam_restore:
+                self._exam_regress[key] = 0
+                self._restore_pending = key
+        else:
+            self._exam_regress[key] = 0
+
+    def _restore_best_exam(self, key: str) -> None:
+        """Puts the best exam's weights back (learner idle: called from the main loop only)."""
+        self._restore_pending = None
+        if key not in self._best_exam or key != self._level_key:
+            return
+        pct, state = self._best_exam[key]
+        self._learner = None
+        self._weights_ready = False
+        self.model.load_state_dict(state)
+        # Adam's moments and the collected rollout belong to the discarded weights.
+        self.opt = torch.optim.Adam(self.model.parameters(), lr=self.args.lr, eps=1e-5)
+        self.rollout.n = 0
+        self.actor.load_from(self.model)
+        print(f"[gdzero] {key}: {self.args.exam_restore} exams far below the best: back to the weights "
+              f"of the best exam ({pct:.1f}%)", flush=True)
+        self._journal("exam_restore", best=round(pct, 1))
 
     @staticmethod
     def _safe(key: str) -> str:
@@ -569,7 +675,7 @@ class Trainer:
                 net = build_model(data["config"]).to(self.device)
                 net.load_state_dict(data["model"])
                 if self.sight_actor is None:
-                    self.sight_actor = Actor(data["config"], self.device)
+                    self.sight_actor = Actor(data["config"], self._actor_device(data["config"]), trace=True)
                 self.sight_actor.load_from(net)
                 self._sight_mtime = mtime
                 print(f"[gdzero] sight-reading model: {len(data.get('levels', []))} levels, "
@@ -577,6 +683,42 @@ class Trainer:
             except Exception as e:  # half-written file: try again next level
                 print(f"[gdzero] could not load the sight-reading model ({e})", flush=True)
         return self.sight_actor is not None
+
+    def _actor_device(self, config: dict) -> torch.device:
+        """Where the acting network runs. GD waits on every decision, so latency is speed.
+        The small MLP answers in ~0.3 ms on one CPU core, steadily; on a busy GPU (learners,
+        sight-reader, benchmarks) a batch-1 call took 0.8 ms median and 11 ms at p99 (Dec 11).
+        The transformer too (Dec 12): during harvest the GPU answered a batch-1 transformer call
+        in 12.7 ms median (37 ms p99) vs 2.4 ms on 2 CPU threads with the objects trimmed; 86% of
+        a harvest trainer's main thread was waiting on the GPU. An idle GPU would be ~1.5 ms, but
+        during training it is never idle. --actor-device cuda brings the CUDA graph back."""
+        choice = self.args.actor_device
+        if choice == "auto":
+            choice = "cpu"
+        if choice == "cpu":
+            torch.set_num_threads(min(torch.get_num_threads(), 2))
+        return torch.device(choice if choice == "cpu" else self.device)
+
+    def _new_network(self) -> torch.nn.Module:
+        """A new network for a level. --legit: a copy of the generalist (the per-level
+        adapter starts as the sight-reader and is fine-tuned on this level), else random."""
+        cfg = self.model.config
+        net = build_model(cfg).to(self.device)
+        if self.args.legit:
+            path = sightread.model_path(Path(self.args.runs_dir))
+            try:
+                data = torch.load(path, map_location=self.device, weights_only=False)
+                if build_model(data.get("config", {})).config == cfg:
+                    net.load_state_dict(data["model"])
+                    print(f"[gdzero] level network starts from the generalist "
+                          f"({len(data.get('levels', []))} levels)", flush=True)
+                else:
+                    print("[gdzero] generalist has another architecture: random init", flush=True)
+            except FileNotFoundError:
+                print("[gdzero] no generalist yet: random init", flush=True)
+            except Exception as e:  # half-written by sightread --watch: random this time
+                print(f"[gdzero] could not load the generalist ({e}): random init", flush=True)
+        return net
 
     def _fresh_network(self) -> None:
         """A new campaign level starts from a new network: with time input each level is
@@ -590,7 +732,7 @@ class Trainer:
         self._fresh_pending = False
         self._learner = None
         self._weights_ready = False
-        self.model = build_model(self.model.config).to(self.device)
+        self.model = self._new_network()
         self.opt = torch.optim.Adam(self.model.parameters(), lr=self.args.lr, eps=1e-5)
         self.actor.load_from(self.model)
         self.rollout.n = 0
@@ -598,7 +740,7 @@ class Trainer:
 
     def _scrap(self, key: str) -> None:
         """Level budget ran out: start over with a fresh network (the exact run is kept)."""
-        self.model = build_model(self.model.config).to(self.device)
+        self.model = self._new_network()
         self.opt = torch.optim.Adam(self.model.parameters(), lr=self.args.lr, eps=1e-5)
         self.actor.load_from(self.model)
         self.rollout.n = 0
@@ -654,9 +796,8 @@ class Trainer:
         key = "unknown"
 
         def reply(hold: bool, command: int = P.CMD_NONE, replay: bytes | None = None,
-                  branch: bytes | None = None) -> None:
+                  branch: bytes | None = None, arg: int = 0) -> None:
             """Sends the action, plus a pending level change, HUD status, inputs to replay and clones."""
-            arg = 0
             if self._load_level is not None and command == P.CMD_NONE:
                 command, arg, self._load_level = P.CMD_LOAD_LEVEL, self._load_level, None
                 self._requested = arg
@@ -665,8 +806,13 @@ class Trainer:
 
         while True:
             step = server.recv()
-            if self._weights_ready and (self._learner is None or not self._learner.is_alive()):
-                self.wait_for_learner()  # new weights: swap them into the actor
+            if (self._weights_ready and (self._learner is None or not self._learner.is_alive())
+                    and self._exam_episode is None and not self._sight_policy):
+                # new weights: swap them into the actor (never during an exam: its score must
+                # belong to one network, the one --exam-restore may keep)
+                self.wait_for_learner()
+            if self._restore_pending is not None and (self._learner is None or not self._learner.is_alive()):
+                self._restore_best_exam(self._restore_pending)
             if self._fresh_pending and (self._learner is None or not self._learner.is_alive()):
                 self._fresh_network()
             if self._pretrain_pending is not None and (self._learner is None or not self._learner.is_alive()):
@@ -678,6 +824,8 @@ class Trainer:
             # Practice checkpoints (curriculum) keep using it too: only comparisons matter.
             step.x = progress_x(step.tick)
             raw_player = step.player  # without time features (the sight-reading model's input)
+            if self.args.legit:
+                step.player[sightread.HOLD_FEATURE] = 0.0  # no copycat shortcut (sightread.py)
             if self.time_input:
                 step.player = augment(step.player, step.tick)
             if step.new_level:
@@ -704,15 +852,18 @@ class Trainer:
                         self._fresh_network()
                         print(f"[gdzero] {key}: new level, starting from a fresh network", flush=True)
                     self._level_key, self._level_t0 = key, time.time()
+                    self._frontier_gain_t = time.time()
                     self.search_counts = defaultdict(int)  # per level (journal, 500-attempt summary)
                     self._level_id = step.level.level_id if step.level else None
                     self._journal("level_start", frontier=round(self.frontier_pct, 1),
                                   attempts=self.stats[key].attempts)
+                    if a.frontier_sight > 0 and not a.eval:
+                        self._load_sight_model()  # newest retrain (sightread --watch) for the search
                 if a.eval and not a.replay:
                     beaten = self.run_dir / f"beaten_{self._safe(key)}.pt"
                     if beaten.exists():
                         self.load(beaten)
-                        self.actor = Actor(self.model.config, self.device)
+                        self.actor = Actor(self.model.config, self._actor_device(self.model.config))
                         self.actor.load_from(self.model)
                         self.time_input = self.model.config.get("player_dim", P.PLAYER_FEATURES) > P.PLAYER_FEATURES
                         print(f"[gdzero] {key}: using the model that beat this level ({beaten.name})", flush=True)
@@ -720,8 +871,9 @@ class Trainer:
                 ladder = self.campaign if isinstance(self.campaign, Ladder) else None
                 if ladder is not None and lid != ladder.current:
                     # The mod opens main level 1 when a download fails: the level we asked for
-                    # is unavailable (deleted, server error); take another one.
-                    if self._requested == ladder.current and lid not in ladder:
+                    # is unavailable (deleted, server error); take another one. Any other level
+                    # was opened by hand (Dec 7: that dropped a playable level): ask again.
+                    if self._requested == ladder.current and lid == 1:
                         print(f"[gdzero] ladder: GD couldn't open level {ladder.current} "
                               f"({ladder.levels[ladder.current]['name']}); replacing it", flush=True)
                         ladder.fail(ladder.current, "unavailable")
@@ -743,6 +895,8 @@ class Trainer:
                     if (a.sightread_exam and ladder is not None and "sightread" not in self.campaign.levels[lid]
                             and self._load_sight_model()):
                         self._sight_due = True
+                    elif a.policy_first_look and "first_look" not in self.campaign.levels[lid]:
+                        self._sight_due, self._sight_policy = True, True
                     self.campaign.update(lid, status="training")
                     self.campaign.save(force=True)
                 if a.eval and a.replay:
@@ -784,6 +938,12 @@ class Trainer:
                 lid = step.level.level_id
                 lim, mins = ladder.skip_minutes(lid), ladder.minutes(lid)
                 no_run = self._record is None and self.distiller.demo is None
+                if ladder.harvest and no_run and self.frontier_pct >= a.harvest_extend_pct:
+                    base, lim = lim, lim * 2  # nearly there: twice the time beats throwing the search
+                    # away (Dec 11: Vitality ii failed at 95.6% after 20 min). Dec 12, five levels failed
+                    # at 90-95% after the doubled time: past it, go on while the frontier still moves.
+                    if (time.time() - self._frontier_gain_t) / 60 < a.harvest_stall and mins < 4 * base:
+                        lim = max(lim, mins + 0.5)
                 if (no_run and mins > lim) or mins > 2 * lim:
                     print(f"[gdzero] ladder: {key} failed ({'no full run' if no_run else 'not beaten'} after "
                           f"{mins:.0f} min, frontier {self.frontier_pct:.1f}%)", flush=True)
@@ -812,6 +972,9 @@ class Trainer:
                     self.campaign.save(force=True)
                 self._level_t0 = time.time()
             if ep_id is None:
+                if isinstance(self.campaign, Ladder) and self.campaign.harvest and time.time() - self._last_progress > 60:
+                    self._last_progress = time.time()
+                    print(f"[progress] {self._harvest_line(self.campaign, self.frontier_pct)}", flush=True)
                 ep_id, ep_key, ep_start_x, prev_action = step.episode, key, step.x, None
                 # Only some attempts explore; the rest stay on-policy so PPO gets clean data.
                 explore_attempt = self.rng.random() < a.explore_attempts
@@ -825,6 +988,30 @@ class Trainer:
                     self._exam_episode, self._exam_due, self._attempts_since_exam = step.episode, False, 0
                 self._ep_tape = self._ep_actions = self._prefix = None
                 self._mutated, self._prefix_done = False, True
+                restored = (self._restore_sent and self._snap is not None and step.tick > 0
+                            and step.tick % frame_skip == 0
+                            and step.tick // frame_skip <= len(self._snap["prefix"]))
+                if self._restore_sent and not restored:
+                    if step.tick > 0:  # restored somewhere else: play it, but it can't count
+                        self.search_counts["restore_wrong_tick"] += 1
+                    self._snap = None  # the game had no snapshot (e.g. died in the replay): start over
+                self._restore_sent = False
+                if restored:
+                    # Restarted from the snapshot: the attempt's inputs from 0% are the snapshot's
+                    # prefix plus what is played now. Like a clone's run, a farther result only
+                    # counts after a replay from 0% (restores were bit-exact in the probe; this
+                    # keeps the frontier real even if some level isn't).
+                    self._restored_ep = self._branch_ep = step.episode
+                    # (search attempts are tracked through the replay fields; nothing to replay here)
+                    self._bp_episode, self._bp_index, self._bp_k, self._bp_actions = step.episode, 0, 0, None
+                    self._ep_actions = [int(v) for v in self._snap["prefix"][:step.tick // frame_skip]]
+                    self.search_counts["restored"] += 1
+                    r = self.rng.random()
+                    if r < a.frontier_random:
+                        self._random_ep, self._random_left = step.episode, 0
+                        self._random_hold = bool(self.rng.random() < 0.5)
+                    elif r < a.frontier_random + a.frontier_sight and self.sight_actor is not None:
+                        self._sight_explore_ep = step.episode
                 if (not a.eval and not step.practice and step.tick == 0
                         and self._exam_episode != step.episode and not self.distiller.replaying
                         and self._sight_episode != step.episode):
@@ -850,6 +1037,17 @@ class Trainer:
                             self._mutated = m is not None
                             self._prefix = m if m is not None else self.frontier.rewind(self.rng, dps)
                             self.search_counts["mutate" if self._mutated else "rewind"] += 1
+                            if (a.snapshots > 0 and not self._mutated and a.clones == 0
+                                    and self._snaps_off != key and len(self.frontier.actions) > 2):
+                                # Snapshot search (v8): replay almost to the death and let the game
+                                # save up to N states over the window a rewind would pick from; the
+                                # next attempts restart from a random one of them.
+                                fa = np.asarray(self.frontier.actions, np.uint8)
+                                n = max(1, len(fa) - int(self.rng.uniform(0.2, 0.5) * dps))
+                                window = int(min(8.0, 1.0 + self.frontier.fails / 40.0) * dps)
+                                self._prefix = fa[:n]
+                                self._snap_cmd = ((a.snapshot_slots << 16) | min(window, 0xFFFF))
+                                self._snap = dict(prefix=fa[:n].copy(), left=a.snapshots, fx=self.frontier.x)
                             if a.clones > 0 and len(self._prefix) > 0:
                                 hold, wait = self.timing.means()
                                 self._branch = GameServer.branch(a.clones, int(self.rng.integers(1 << 31)),
@@ -858,9 +1056,14 @@ class Trainer:
                         # Frontier attempts: sometimes explore with random hold/wait timings
                         # instead of the policy (always after a mutation: the policy is what
                         # died there).
-                        if self._mutated or self.rng.random() < a.frontier_random:
+                        # Or with the sight-reading model (trained on every level beaten so far):
+                        # the part of the search that gets better from level to level.
+                        r = self.rng.random()
+                        if self._mutated or r < a.frontier_random:
                             self._random_ep, self._random_left = step.episode, 0
                             self._random_hold = bool(self.rng.random() < 0.5)
+                        elif r < a.frontier_random + a.frontier_sight and self.sight_actor is not None:
+                            self._sight_explore_ep = step.episode
             ep_last_x = step.x
 
             # 1) The previous action's outcome
@@ -898,7 +1101,16 @@ class Trainer:
                           f"{' (practice)' if step.practice else ''}  attempt {stats.attempts}", flush=True)
                 was_replay = self.distiller.replaying and self.distiller.replay_episode == step.episode
                 was_exam = self._exam_episode == step.episode
-                if self._sight_episode == step.episode:
+                if self._sight_episode == step.episode and self._sight_policy:
+                    self._sight_episode, self._sight_policy = None, False
+                    pct = 100.0 if step.won else step.percent
+                    print(f"[gdzero] {key}: FIRST LOOK (shared policy, before training here, greedy): {pct:.1f}%",
+                          flush=True)
+                    self._journal("first_look", pct=round(pct, 1), won=bool(step.won))
+                    if self.campaign is not None and step.level and step.level.level_id in self.campaign:
+                        self.campaign.update(step.level.level_id, first_look=round(pct, 1))
+                        self.campaign.save(force=True)
+                elif self._sight_episode == step.episode:
                     self._sight_episode = None
                     pct = 100.0 if step.won else step.percent
                     print(f"[gdzero] {key}: SIGHT-READ (all-levels model, first look, greedy): {pct:.1f}%", flush=True)
@@ -920,10 +1132,12 @@ class Trainer:
                     else:
                         self.model_best[key] = max(self.model_best[key], step.percent)
                         print(f"[gdzero] {key}: exam (greedy from 0%): {step.percent:.1f}%", flush=True)
+                        self._exam_result(key, step.percent)
                 elif not step.practice:
                     self._attempts_since_exam += 1
                 was_backplay = self._bp_episode == step.episode and self._bp_index > 0
                 was_random = self._random_ep == step.episode
+                was_sight = self._sight_explore_ep == step.episode
                 if self._bp_episode == step.episode:
                     self._bp_episode = None
                     if self.backplay is not None and self._bp_actions is not None and self._bp_index >= self._bp_k:
@@ -949,10 +1163,26 @@ class Trainer:
                             if self.distiller.path:
                                 demo.save(self.distiller.path)
                             self.timing.add_actions(demo.player.astype(np.float32), demo.actions, frame_skip)
-                            print(f"[gdzero] {key}: recorded the run ({len(demo)} inputs). Teaching it to the "
-                                  f"model, backwards from the end", flush=True)
-                            self._use_demo(demo, key)
-                            self._start_pretrain(key)
+                            ladder = self.campaign if isinstance(self.campaign, Ladder) else None
+                            if a.harvest and ladder is not None and step.level and step.level.level_id in ladder:
+                                # Harvest: the run is the product (sight-reader data); next level.
+                                lid = step.level.level_id
+                                ladder.tick(lid)
+                                ladder.update(lid, status="harvested", inputs=len(demo))
+                                self._journal("harvested", inputs=len(demo), attempts=self.stats[key].attempts,
+                                              minutes=round(ladder.minutes(lid), 1))
+                                print(f"[gdzero] harvest: {key} recorded ({len(demo)} inputs, "
+                                      f"{ladder.minutes(lid):.1f} min)", flush=True)
+                                nxt = ladder.next_level()
+                                if nxt is not None:
+                                    ladder.current = nxt
+                                    self._load_level = nxt
+                                ladder.save(force=True)
+                            else:
+                                print(f"[gdzero] {key}: recorded the run ({len(demo)} inputs). Teaching it to the "
+                                      f"model, backwards from the end", flush=True)
+                                self._use_demo(demo, key)
+                                self._start_pretrain(key)
                         else:
                             # Shouldn't happen (normal mode is deterministic): search on.
                             print(f"[gdzero] {key}: WARNING: replaying the won run died at {step.percent:.1f}%; "
@@ -993,9 +1223,12 @@ class Trainer:
                     elif acts is not None and len(acts) > 0 and self.frontier is not None:
                         if self.frontier.offer(acts, step.x, step.percent, step.won):
                             self.frontier_pct = self.frontier.pct
+                            self._frontier_gain_t = time.time()
                             if in_campaign:
                                 self.campaign.update(step.level.level_id, frontier=self.frontier.pct)
-                            how = "timing change" if self._mutated else ("random timings" if was_random else "policy")
+                            how = ("verified branch" if self._verifying == step.episode
+                                   else "timing change" if self._mutated else "random timings" if was_random
+                                   else "sight-reader" if was_sight else "policy")
                             self._journal("frontier", pct=round(100.0 if step.won else step.percent, 2), by=how,
                                           attempts=stats.attempts)
                             if step.won:
@@ -1016,6 +1249,8 @@ class Trainer:
                             elif step.percent >= 5:
                                 print(f"[gdzero] {key}: frontier (real run from 0%) now reaches {step.percent:.1f}% "
                                       f"({how})", flush=True)
+                if stats.attempts % 500 == 0 and a.frontier_sight > 0 and not a.eval:
+                    self._load_sight_model()
                 if stats.attempts % 500 == 0 and self.search_counts:
                     print(f"[gdzero] {key}: search so far: " +
                           ", ".join(f"{k} {v}" for k, v in sorted(self.search_counts.items())), flush=True)
@@ -1024,7 +1259,7 @@ class Trainer:
                     ok = step.won or step.percent >= self._candidate_pct - 0.5
                     self.search_counts["verified" if ok else "mismatch"] += 1
                     if not ok:
-                        print(f"[gdzero] {key}: a clone's run didn't replay the same as player 1 "
+                        print(f"[gdzero] {key}: a clone's or restored run didn't replay the same from 0% "
                               f"(clone {self._candidate_pct:.1f}%, replay {step.percent:.1f}%)", flush=True)
                 if step.clones and self.backplay is None and self.frontier is not None and self._branch_prefix is not None:
                     # Best clone of this attempt; if it beats the frontier, verify it next attempt.
@@ -1055,7 +1290,8 @@ class Trainer:
                     self.normal_wins[key] += 1
                     self._update_bc_weight(key)
                 message = self.explorer.end_attempt(key, ep_start_x, step.x, step.dead, step.percent,
-                                                    from_start=not step.practice and not was_backplay)
+                                                    from_start=not step.practice and not was_backplay
+                                                    and self._restored_ep != step.episode)
                 if message:
                     print(f"[gdzero] {key}: {message}", flush=True)
                 if self.campaign is not None and step.level and step.level.level_id in self.campaign:
@@ -1065,7 +1301,24 @@ class Trainer:
                     self.campaign.save()
                 ep_id = None
                 self.ep_return = 0.0
-                reply(False, self.curriculum.command(step))
+                command = self.curriculum.command(step)
+                if self._snap is not None:
+                    fr = self.frontier
+                    if (fr is None or fr.won or fr.x != self._snap["fx"] or self._snap["left"] <= 0
+                            or self.backplay is not None or step.practice or a.eval):
+                        self._snap = None  # the frontier moved on (or the search is over)
+                    elif (command == P.CMD_NONE and self._candidate is None and self._record is None
+                          and not self._exam_due and not self._sight_due and self._load_level is None):
+                        self._snap["left"] -= 1
+                        self._restore_sent = True
+                        command = P.CMD_RESTORE
+                        restore_arg = int(self.rng.integers(0, 1 << 16))
+                    sc = self.search_counts
+                    if sc["verify"] >= 10 and sc["mismatch"] > 0.3 * sc["verify"] and self._snaps_off != key:
+                        self._snaps_off, self._snap = key, None
+                        print(f"[gdzero] {key}: {sc['mismatch']} of {sc['verify']} snapshot runs didn't replay "
+                              f"from 0%; snapshots off for this level", flush=True)
+                reply(False, command, arg=restore_arg if command == P.CMD_RESTORE else 0)
                 continue
 
             # 3) Rollout full: train on it in the background while the game keeps playing
@@ -1097,7 +1350,9 @@ class Trainer:
                     if branch:
                         self.search_counts["branches"] += 1
                         self._branch_ep = step.episode
-                    reply(bool(pfx[0]), replay=server_replay, branch=branch)
+                    snap_arg, self._snap_cmd = self._snap_cmd, 0
+                    reply(bool(pfx[0]), P.CMD_SNAPSHOT if snap_arg else P.CMD_NONE,
+                          replay=server_replay, branch=branch, arg=int(snap_arg))
                     continue
             if not self._prefix_done and self._bp_episode == step.episode:
                 self._prefix_done = True
@@ -1120,9 +1375,23 @@ class Trainer:
                 reply(bool(prev_action))
                 continue
             if self._sight_episode == step.episode:
+                if self._sight_policy:  # the shared policy sees what it sees in exams
+                    p_hold, _ = self.actor.probs_value(step.player, step.objects, step.num_objects)
+                else:
+                    p_hold, _ = self.sight_actor.probs_value(sightread.prep_player(raw_player), step.objects,
+                                                             step.num_objects)
+                prev_action = int(p_hold > 0.5)
+                reply(bool(prev_action), P.CMD_RESET if step.tick >= max_ticks else P.CMD_NONE)
+                continue
+            if self._sight_explore_ep == step.episode:
+                # Frontier exploration by the all-levels model: sample its press probability.
                 p_hold, _ = self.sight_actor.probs_value(sightread.prep_player(raw_player), step.objects,
                                                          step.num_objects)
-                prev_action = int(p_hold > 0.5)
+                prev_action = int(self.rng.random() < p_hold)
+                if self._ep_tape is not None:
+                    self._ep_tape.append(step, prev_action)
+                if self._ep_actions is not None:
+                    self._ep_actions.append(prev_action)
                 reply(bool(prev_action), P.CMD_RESET if step.tick >= max_ticks else P.CMD_NONE)
                 continue
             if self._random_ep == step.episode:
@@ -1300,8 +1569,38 @@ def add_args(p: argparse.ArgumentParser, eval_mode: bool) -> None:
     p.add_argument("--ladder-minutes", default="20,20,30,30,40,60,60,90,90,120",
                    help="per tier: minutes to find a full run (twice that to beat it) before a level fails")
     p.add_argument("--ladder-seed", type=int, default=0)
+    p.add_argument("--ladder-shard", default="",
+                   help='parallel instances: "k/n" = this instance only takes levels with id %% n == k')
+    p.add_argument("--harvest", action="store_true",
+                   help="ladder: keep each level's exact run as sight-reader data and move on (no cloning "
+                        "or exams); cycles through every tier; skips levels/heldout.json")
+    p.add_argument("--harvest-extend-pct", type=float, default=80.0,
+                   help="harvest: a level whose best real run reaches this %% gets twice its tier's time")
+    p.add_argument("--ladder-start", default="",
+                   help='tier a new ladder starts at, e.g. "easy-demon" (with --ladder-per-tier 50: '
+                        "a 50-demon run; ignored when the run already has a campaign.json)")
     p.add_argument("--sightread-exam", action=argparse.BooleanOptionalAction, default=True,
                    help="ladder: one greedy attempt with runs/generalist/generalist.pt on each new level")
+    p.add_argument("--exam-restore", type=int, default=3,
+                   help="after this many exams in a row below half the level's best exam, go back to the "
+                        "weights of the best exam (kept in <run>/best_exam_<level>.pt); 0 = off")
+    p.add_argument("--harvest-max-tier", default="",
+                   help='harvest: hardest tier of a round, e.g. "harder" (then a new round from easy); '
+                        'empty = all tiers')
+    p.add_argument("--harvest-stall", type=float, default=10.0,
+                   help="harvest, past --harvest-extend-pct: keep searching while the frontier improved within "
+                        "this many minutes (up to 4x the tier's time)")
+    p.add_argument("--policy-first-look", action="store_true",
+                   help="campaign: the first attempt on each new level is a greedy run of the current policy, "
+                        "before it trains there (journal first_look): the transfer measure of a shared network "
+                        "(--legit --no-fresh-net-per-level --level-budget 0)")
+    p.add_argument("--actor-device", choices=["auto", "cpu", "cuda"], default="auto",
+                   help="where the acting networks (policy and sight-reader explorer) run: auto = CPU "
+                        "(lower, steadier latency than a GPU shared with learners)")
+    p.add_argument("--legit", action="store_true",
+                   help="train the model that counts: sight-reader architecture, no time input, "
+                        "held flag zeroed, each level starts from runs/generalist/generalist.pt "
+                        "(CLAUDE.md: search only teaches; beaten = network alone 0-100%%)")
     p.add_argument("--fresh-net-per-level", action=argparse.BooleanOptionalAction, default=True,
                    help="campaign: start each new level from a fresh network (default on)")
     p.add_argument("--level-budget", type=float, default=20.0,
@@ -1368,6 +1667,14 @@ def add_args(p: argparse.ArgumentParser, eval_mode: bool) -> None:
                    help="how long clones may keep playing after player 1 died")
     p.add_argument("--frontier-random", type=float, default=0.5,
                    help="share of frontier attempts that explore with random hold/wait timings")
+    p.add_argument("--snapshots", type=int, default=0,
+                   help="frontier search: attempts restarted from a saved state at each cut instead of "
+                        "replaying it from 0%% (protocol v7; 0 = off)")
+    p.add_argument("--snapshot-slots", type=int, default=8,
+                   help="snapshot search: states saved per replay, spread over the rewind window")
+    p.add_argument("--frontier-sight", type=float, default=0.25,
+                   help="share of frontier attempts explored by the sight-reading model "
+                        "(runs/generalist/generalist.pt, if present; taken from the policy's share)")
     p.add_argument("--exam-every", type=int, default=25,
                    help="normal-mode attempts between greedy runs from 0%% (0 = only after cloning)")
     p.add_argument("--gpu-share", type=float, default=1.0,

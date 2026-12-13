@@ -10,6 +10,7 @@
 
 #include <Geode/Geode.hpp>
 #include <unordered_set>
+#include <Geode/modify/AppDelegate.hpp>
 #include <Geode/modify/CCDirector.hpp>
 #include <Geode/modify/CCScheduler.hpp>
 #include <Geode/modify/GJBaseGameLayer.hpp>
@@ -81,6 +82,22 @@ struct Agent {
     StatusPayload status{};
     bool hasStatus = false;
     bool watch = false; // play mode launched from the panel: real time, no turbo
+
+    // Search snapshots (protocol v7): saved state to restart attempts from, instead of 0%
+    // (v7.1 multi-slot): CmdSnapshot arg = (slots << 16) | window decisions: during the replay
+    // sent with it, save up to `slots` states spread over its last `window` decisions.
+    struct SnapSlot {
+        CheckpointObject* cp = nullptr;
+        PlayerObject* player = nullptr; // hidden copy of player 1 (copyAttributes)
+        uint32_t tick = 0;
+    };
+    std::vector<SnapSlot> snaps;        // taken slots (players are kept and reused)
+    size_t snapsUsed = 0;
+    bool snapPlanActive = false;
+    std::vector<size_t> snapTargets;    // replayPos targets, ascending
+    size_t snapNext = 0;
+    int restoreSlot = -1;               // CmdRestore: the coming reset restores this slot
+    int snapsTaken = 0, snapsRestored = 0;
 
     // Checkpoint safety
     bool checkpointPending = false;
@@ -159,7 +176,8 @@ void reportPerf() {
         pct(p.trainer), pct(p.physics), pct(p.observe), pct(p.reset), p.resets / wall,
         pct(p.render), pct(other), p.decisions ? 100.0 * p.replayed / p.decisions : 0.0,
         pct(p.game), pct(p.visibility), pct(p.particles), pct(p.shader));
-    log::info("GDZero perf: {} | {}", p.last, clones::stats());
+    log::info("GDZero perf: {} | {} | snapshots: {} taken, {} restored", p.last, clones::stats(),
+              g.snapsTaken, g.snapsRestored);
     std::string keep = std::move(p.last);
     p = Perf{};
     p.windowStart = now;
@@ -503,6 +521,26 @@ void applyCommand(PlayLayer* pl, uint8_t cmd, uint32_t arg) {
     switch (cmd) {
         case CmdLoadLevel:
             if (arg > 0) openMainLevel(pl, static_cast<int>(arg));
+            break;
+        case CmdSnapshot: {
+            // The old slots go now: if none can be taken (the attempt dies early, never on the
+            // ground), a restore finds none and the trainer sees tick 0.
+            for (size_t i = 0; i < g.snapsUsed; i++) {
+                if (g.snaps[i].cp) g.snaps[i].cp->release();
+                g.snaps[i].cp = nullptr;
+            }
+            g.snapsUsed = 0;
+            size_t slots = std::clamp<size_t>(arg >> 16, 1, 32), window = arg & 0xFFFF;
+            // replayPos counts the inputs played so far; the replay ends at replay.size().
+            size_t end = g.replay.size(), start = end > window ? end - window : 0;
+            g.snapTargets.clear();
+            for (size_t i = 0; i < slots; i++) g.snapTargets.push_back(start + (end - start) * i / slots);
+            g.snapNext = 0;
+            g.snapPlanActive = true;
+            break;
+        }
+        case CmdRestore:
+            g.restoreSlot = static_cast<int>(arg);
             break;
         case CmdMarkCheckpoint:
             // Placed in postUpdate once the player is clear of spikes (see placePendingCheckpoint).
@@ -883,6 +921,193 @@ void seedInlinedRand(uint32_t seed) {
     }
 }
 
+// ---- Restore probe (--geode:gdzero-restore-probe=P, used with `gdzero verify`) ---------------
+// Question: can the search branch from a saved state instead of replaying the prefix from 0%
+// (99% of all simulated decisions on Dec 7)? Only if a restore is exact. During a replay of a
+// saved run, at the first decision past P% of it where the button is released and the player
+// is grounded (or flying), save GD's checkpoint + a copy of player 1, record player 1 every
+// decision until the run ends; then restore, replay the same inputs from there, and log the
+// first decision where the two playthroughs differ. The restored playthrough is what the trainer
+// sees, so `verify` prints WON for a level only if the restored run still wins.
+namespace probe {
+enum class Phase { Idle, Recording, Restoring, Replaying, Done };
+struct Print {
+    float x, y, yVel, rot;
+    bool ground;
+    bool operator==(Print const& o) const {
+        // Physics only; rotation is compared separately (mostly visual for the cube).
+        return x == o.x && y == o.y && yVel == o.yVel && ground == o.ground;
+    }
+};
+Phase phase = Phase::Idle;
+CheckpointObject* cp = nullptr;
+PlayerObject* shadow = nullptr;
+uint32_t snapTick = 0;
+size_t snapPos = 0;
+std::vector<uint8_t> savedReplay;
+std::vector<Print> a, b;
+float aEnd = 0.f;
+
+int percent() {
+    static int const p = [] {
+        auto arg = Loader::get()->getLaunchArgument("gdzero-restore-probe");
+        return arg ? std::clamp(std::atoi(arg->c_str()), 0, 99) : 0;
+    }();
+    return p;
+}
+
+Print print(PlayerObject* p) {
+    return {p->m_position.x, p->m_position.y, static_cast<float>(p->m_yVelocity), p->getRotation(), p->m_isOnGround};
+}
+
+// Copies attributes without taking over the source's ghost trail (that crashed clones).
+void copyPlayer(PlayerObject* dst, PlayerObject* src) {
+    auto ownGhost = dst->m_ghostTrail;
+    dst->copyAttributes(src);
+    dst->m_ghostTrail = ownGhost;
+}
+
+void release() {
+    if (cp) cp->release();
+    if (shadow) {
+        shadow->removeFromParent();
+        shadow->release();
+    }
+    cp = nullptr;
+    shadow = nullptr;
+    savedReplay.clear();
+    a.clear();
+    b.clear();
+}
+
+void onReset() {
+    release();
+    phase = Phase::Idle;
+}
+
+// postUpdate, between decisions (turbo: one update = one decision).
+void afterUpdate(PlayLayer* pl) {
+    if (percent() == 0 || g.dead || g.won || g.frozen) return;
+    auto p1 = pl->m_player1;
+    if (phase == Phase::Idle && g.replay.size() > 200 && g.tick % static_cast<uint32_t>(g.frameSkip) == 0 &&
+        g.replayPos * 100 >= g.replay.size() * static_cast<size_t>(percent()) && g.replayPos < g.replay.size() &&
+        !g.holding && (p1->m_isOnGround || p1->m_isShip || p1->m_isBird || p1->m_isDart || p1->m_isSwing)) {
+        cp = pl->createCheckpoint();
+        if (!cp) return;
+        cp->retain();
+        shadow = PlayerObject::create(1, 1, pl, pl->m_objectLayer, true);
+        shadow->retain();
+        shadow->setVisible(false);
+        pl->m_objectLayer->addChild(shadow);
+        copyPlayer(shadow, p1);
+        snapTick = g.tick;
+        snapPos = g.replayPos;
+        savedReplay = g.replay;
+        phase = Phase::Recording;
+    }
+    if (phase == Phase::Recording) a.push_back(print(p1));
+    if (phase == Phase::Replaying) b.push_back(print(p1));
+}
+
+// Episode end (processCommands): true = handled here, don't report it to the trainer yet.
+bool interceptEnd(PlayLayer* pl) {
+    if (phase == Phase::Recording) {
+        aEnd = g.won ? 100.f : g.deathPercent;
+        phase = Phase::Restoring;
+        g.frozen = true; // physics stop; postUpdate restores
+        return true;
+    }
+    if (phase == Phase::Replaying) {
+        size_t n = std::min(a.size(), b.size()), first = n;
+        float dy = 0.f;
+        for (size_t i = 0; i < n; i++) {
+            if (!(a[i] == b[i])) {
+                if (first == n) first = i;
+                dy = std::max(dy, std::abs(a[i].y - b[i].y));
+            }
+        }
+        size_t rotFirst = n;
+        for (size_t i = 0; i < n && rotFirst == n; i++) {
+            if (a[i].rot != b[i].rot) rotFirst = i;
+        }
+        log::info("GDZero restore probe: rotation first differs at decision {} of {}", rotFirst, n);
+        if (first < n) {
+            auto const& u = a[first];
+            auto const& v = b[first];
+            log::info("GDZero restore probe: first difference: x {} / {}, y {} / {}, yVel {} / {}, rot {} / {}, "
+                      "ground {} / {}", u.x, v.x, u.y, v.y, u.yVel, v.yVel, u.rot, v.rot, u.ground, v.ground);
+        }
+        float bEnd = g.won ? 100.f : g.deathPercent;
+        log::info("GDZero restore probe: \"{}\" snapshot at decision {} of {}: original ended {:.1f}% after {} "
+                  "decisions, restored ended {:.1f}% after {}; first difference: {} (max |dy| {:.4f})",
+                  pl->m_level->m_levelName, snapPos, savedReplay.size(), aEnd, a.size(), bEnd, b.size(),
+                  first == n ? std::string("none") : fmt::format("decision {} after the snapshot", first), dy);
+        phase = Phase::Done;
+    }
+    return false;
+}
+
+} // namespace probe
+
+// ---- Search snapshots (protocol v7) -------------------------------------------------------
+// GD's checkpoint + a hidden copy of player 1 (copyAttributes): restoring both was bit-exact on
+// the second half of all 20 saved main-level runs (restore probe, Dec 7).
+void clearSnapshot() {
+    for (auto& slot : g.snaps) {
+        if (slot.cp) slot.cp->release();
+        if (slot.player) {
+            slot.player->removeFromParent();
+            slot.player->release();
+        }
+    }
+    g.snaps.clear();
+    g.snapsUsed = 0;
+    g.snapPlanActive = false;
+    g.restoreSlot = -1;
+}
+
+void takeSnapshot(PlayLayer* pl) {
+    auto cp = pl->createCheckpoint();
+    if (!cp) return;
+    cp->retain();
+    if (g.snapsUsed == g.snaps.size()) g.snaps.emplace_back();
+    auto& slot = g.snaps[g.snapsUsed++];
+    slot.cp = cp;
+    if (!slot.player) {
+        slot.player = PlayerObject::create(1, 1, pl, pl->m_objectLayer, true);
+        slot.player->retain();
+        slot.player->setVisible(false);
+        pl->m_objectLayer->addChild(slot.player);
+    }
+    probe::copyPlayer(slot.player, pl->m_player1);
+    slot.tick = g.tick;
+    g.snapsTaken++;
+}
+
+// postUpdate: while the requested replay plays, take a snapshot at the first good moment after
+// each target. Good = button released (restoring a held button would need a press GD never saw)
+// and on the ground in every mode (a ship restored mid-flight differed from the first decision
+// on: restore probe at 35% of Electrodynamix, yVel 3.88 vs 2.99).
+void maybeTakeSnapshot(PlayLayer* pl) {
+    if (!g.snapPlanActive) return;
+    if (g.dead || g.won || g.frozen || g.snapNext >= g.snapTargets.size()) {
+        g.snapPlanActive = false;
+        return;
+    }
+    if (g.replayPos < g.snapTargets[g.snapNext]) return;
+    auto p1 = pl->m_player1;
+    if (!g.holding && g.tick % static_cast<uint32_t>(g.frameSkip) == 0 && p1->m_isOnGround) {
+        takeSnapshot(pl);
+        g.snapNext++;
+    }
+    // Skip targets this moment has already passed (no good moment in between).
+    while (g.snapNext < g.snapTargets.size() && g.snapNext + 1 < g.snapTargets.size() &&
+           g.replayPos >= g.snapTargets[g.snapNext + 1]) {
+        g.snapNext++;
+    }
+    if (g.replayPos >= g.replay.size()) g.snapPlanActive = false; // the replay is over
+}
+
 class $modify(GDZeroBaseLayer, GJBaseGameLayer) {
     void update(float dt) {
         if (current() != static_cast<GJBaseGameLayer*>(this)) return GJBaseGameLayer::update(dt);
@@ -915,7 +1140,7 @@ class $modify(GDZeroBaseLayer, GJBaseGameLayer) {
         bool decision = g.tick % static_cast<uint32_t>(g.frameSkip) == 0;
         if (g.dead || g.won) {
             if (!ghosting()) {
-                finishEpisode(pl);
+                if (!probe::interceptEnd(pl)) finishEpisode(pl);
                 return;
             }
             // Player 1 died but clones are still exploring: keep the level running (player 1
@@ -966,7 +1191,7 @@ class $modify(GDZeroBaseLayer, GJBaseGameLayer) {
         }
 
         if (!g.dead && m_levelEndAnimationStarted) g.won = true;
-        if ((g.dead || g.won) && !ghosting()) finishEpisode(pl);
+        if ((g.dead || g.won) && !ghosting() && !probe::interceptEnd(pl)) finishEpisode(pl);
     }
 };
 
@@ -976,6 +1201,11 @@ class $modify(GDZeroPlayLayer, PlayLayer) {
 
         g.layer = this;
         g.cache.clear();
+        probe::onReset(); // a new level: probe again
+        g.snaps.clear(); // the old level's were released in onQuit
+        g.snapsUsed = 0;
+        g.snapPlanActive = false;
+        g.restoreSlot = -1;
         g.tick = 0;
         g.holding = g.dead = g.won = false;
         clearEpisodeState();
@@ -1022,11 +1252,15 @@ class $modify(GDZeroPlayLayer, PlayLayer) {
                 if (cmd == CmdLoadLevel) return; // leaving this level
             }
 
-            if (g.pendingReset) {
+            if (probe::phase == probe::Phase::Restoring) {
+                this->resetLevel(); // restores the probe's snapshot (see resetLevel)
+            } else if (g.pendingReset) {
                 g.checkpointPending = false;
                 this->resetLevel();
             } else {
                 placePendingCheckpoint(this);
+                maybeTakeSnapshot(this);
+                probe::afterUpdate(this);
             }
             reportPerf();
         }
@@ -1045,6 +1279,57 @@ class $modify(GDZeroPlayLayer, PlayLayer) {
 
     void resetLevel() {
         bool ours = current() == this;
+        if (ours && probe::phase == probe::Phase::Restoring) {
+            // Restore probe: GD's own checkpoint restore + player 1's saved attributes, and the
+            // episode goes on from the snapshot (same tick, same remaining inputs).
+            bool practice = m_isPracticeMode;
+            m_isPracticeMode = true;
+            m_checkpointArray->addObject(probe::cp); // not storeCheckpoint: see the snapshot restore
+            if (g.holding) setHolding(this, false);
+            PlayLayer::resetLevel();
+            m_checkpointArray->removeObject(probe::cp);
+            m_isPracticeMode = practice;
+            probe::copyPlayer(m_player1, probe::shadow);
+            g.tick = probe::snapTick;
+            g.replay = probe::savedReplay;
+            g.replayPos = probe::snapPos;
+            g.dead = g.won = g.frozen = g.pendingReset = false;
+            g.holding = false;
+            probe::phase = probe::Phase::Replaying;
+            return;
+        }
+        if (ours && g.restoreSlot >= 0 && g.snapsUsed > 0) {
+            // Search snapshot: the new attempt starts where the chosen slot was taken.
+            auto const& slot = g.snaps[static_cast<size_t>(g.restoreSlot) % g.snapsUsed];
+            g.restoreSlot = -1;
+            if (g.holding) setHolding(this, false);
+            g.episode++;
+            g.perf.resets++;
+            ScopedTimer restoreTimer(g.perf.reset);
+            // The checkpoint goes straight into GD's list for this one reset: storeCheckpoint in
+            // practice mode also puts a checkpoint diamond into the level, one per restore, which
+            // GD freed with the old snapshot while the level still drew it (crash in
+            // preUpdateVisibility, Dec 7).
+            bool practice = m_isPracticeMode;
+            m_isPracticeMode = true;
+            m_checkpointArray->addObject(slot.cp);
+            PlayLayer::resetLevel();
+            m_checkpointArray->removeObject(slot.cp);
+            m_isPracticeMode = practice;
+            probe::copyPlayer(m_player1, slot.player);
+            g.tick = slot.tick;
+            g.replay.clear();
+            g.replayPos = 0;
+            g.dead = g.won = g.frozen = g.pendingReset = false;
+            g.holding = false;
+            g.snapsRestored++;
+            g.snapPlanActive = false;
+            clones::reset(this);
+            return;
+        }
+        g.restoreSlot = -1;
+        g.snapPlanActive = false; // a request is for the attempt it came with
+        if (ours) probe::onReset();
         if (ours) {
             if (g.holding) setHolding(this, false);
             // A reset we didn't ask for (e.g. the R key) also starts a new episode; the
@@ -1120,6 +1405,7 @@ class $modify(GDZeroPlayLayer, PlayLayer) {
 
     void onQuit() {
         clones::clear();
+        if (current() == this) clearSnapshot();
         if (current() == this) {
             if (g.holding) setHolding(this, false);
             g.layer = nullptr;
@@ -1178,6 +1464,19 @@ class $modify(GDZeroLayoutObject, GameObject) {
     void activateObject() {
         if (!g_layoutOff.empty() && g_layoutOff.contains(this)) return;
         GameObject::activateObject();
+    }
+};
+
+// An autopilot GD never writes GD's save files (CCGameManager.dat, ...): it shares them with
+// the GD you play in, and with other autopilot instances, and on exit it would overwrite their
+// progress with its own copy (bot attempts never touch stats anyway).
+class $modify(GDZeroAppDelegate, AppDelegate) {
+    void trySaveGame(bool synchronous) {
+        if (autopilot()) {
+            log::info("GDZero: autopilot instance, not saving GD's save files");
+            return;
+        }
+        AppDelegate::trySaveGame(synchronous);
     }
 };
 

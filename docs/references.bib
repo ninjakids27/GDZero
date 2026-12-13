@@ -1,0 +1,355 @@
+% References for docs/architecture.tex (natbib, plainnat).
+% Entries were checked against the publisher, PMLR/ACL/OpenReview pages or arXiv (Dec 2026).
+
+% ---------------------------------------------------------------- Geometry Dash prior work
+@misc{tariolle2026dashvmc,
+  author       = {Tariolle, Florent and Yger, Florian},
+  title        = {{DashVMC}: Real-Time Discrete World Model Control in {Geometry Dash}},
+  year         = {2026},
+  eprint       = {2609.40003},
+  archivePrefix= {arXiv},
+  primaryClass = {cs.LG},
+  note         = {NeurIPS 2026 workshop ``PTA: From Pretrained Representations to Acting Agents''.
+                  Code: \url{https://github.com/Tariolle/dash-vmc}}
+}
+
+@mastersthesis{fontaine2024gd,
+  author = {Fontaine, Guillaume},
+  title  = {Impact of Game Variability on Reinforcement Learning Complexity in Video Games:
+            A Case Study of {Geometry Dash}},
+  school = {Universit{\'e} catholique de Louvain (UCLouvain), Master in Mathematical Engineering},
+  year   = {2024},
+  note   = {Supervisors: J. Hendrickx and F.-X. Standaert}
+}
+
+@misc{li_gdcnn,
+  author       = {Li, Ted and Rafferty, Sean},
+  title        = {Playing {Geometry Dash} with Convolutional Neural Networks},
+  howpublished = {Stanford CS231N course project report},
+  year         = {n.d.},
+  note         = {Undated; read from a public copy, no official listing found}
+}
+
+% ---------------------------------------------------------------- reinforcement learning
+@misc{schulman2017ppo,
+  author       = {Schulman, John and Wolski, Filip and Dhariwal, Prafulla and Radford, Alec and Klimov, Oleg},
+  title        = {Proximal Policy Optimization Algorithms},
+  year         = {2017},
+  eprint       = {1707.06347},
+  archivePrefix= {arXiv}
+}
+
+@article{mnih2015dqn,
+  author  = {Mnih, Volodymyr and Kavukcuoglu, Koray and Silver, David and Rusu, Andrei A. and Veness, Joel
+             and Bellemare, Marc G. and Graves, Alex and Riedmiller, Martin and Fidjeland, Andreas K.
+             and Ostrovski, Georg and others},
+  title   = {Human-level control through deep reinforcement learning},
+  journal = {Nature},
+  volume  = {518},
+  pages   = {529--533},
+  year    = {2015}
+}
+
+@article{ecoffet2021goexplore,
+  author  = {Ecoffet, Adrien and Huizinga, Joost and Lehman, Joel and Stanley, Kenneth O. and Clune, Jeff},
+  title   = {First return, then explore},
+  journal = {Nature},
+  volume  = {590},
+  pages   = {580--586},
+  year    = {2021}
+}
+
+@misc{resnick2018backplay,
+  author       = {Resnick, Cinjon and Raileanu, Roberta and Kapoor, Sanyam and Peysakhovich, Alexander
+                  and Cho, Kyunghyun and Bruna, Joan},
+  title        = {Backplay: ``Man muss immer umkehren''},
+  year         = {2018},
+  eprint       = {1807.06919},
+  archivePrefix= {arXiv}
+}
+
+@misc{salimans2018montezuma,
+  author       = {Salimans, Tim and Chen, Richard},
+  title        = {Learning {Montezuma's Revenge} from a Single Demonstration},
+  year         = {2018},
+  eprint       = {1812.03381},
+  archivePrefix= {arXiv}
+}
+
+@inproceedings{hester2018dqfd,
+  author    = {Hester, Todd and Vecerik, Matej and Pietquin, Olivier and Lanctot, Marc and Schaul, Tom
+               and Piot, Bilal and Horgan, Dan and Quan, John and Sendonaris, Andrew and Osband, Ian
+               and Dulac-Arnold, Gabriel and Agapiou, John and Leibo, Joel Z. and Gruslys, Audrunas},
+  title     = {Deep Q-learning from Demonstrations},
+  booktitle = {Proceedings of the AAAI Conference on Artificial Intelligence},
+  volume    = {32},
+  year      = {2018}
+}
+
+@inproceedings{ross2011dagger,
+  author    = {Ross, St{\'e}phane and Gordon, Geoffrey J. and Bagnell, J. Andrew},
+  title     = {A Reduction of Imitation Learning and Structured Prediction to No-Regret Online Learning},
+  booktitle = {Proceedings of the 14th International Conference on Artificial Intelligence and Statistics (AISTATS)},
+  series    = {PMLR},
+  volume    = {15},
+  pages     = {627--635},
+  year      = {2011}
+}
+
+@inproceedings{wen2020copycat,
+  author    = {Wen, Chuan and Lin, Jierui and Darrell, Trevor and Jayaraman, Dinesh and Gao, Yang},
+  title     = {Fighting Copycat Agents in Behavioral Cloning from Observation Histories},
+  booktitle = {Advances in Neural Information Processing Systems (NeurIPS)},
+  volume    = {33},
+  year      = {2020}
+}
+
+@inproceedings{anthony2017exit,
+  author    = {Anthony, Thomas and Tian, Zheng and Barber, David},
+  title     = {Thinking Fast and Slow with Deep Learning and Tree Search},
+  booktitle = {Advances in Neural Information Processing Systems (NeurIPS)},
+  volume    = {30},
+  year      = {2017}
+}
+
+@article{silver2018alphazero,
+  author  = {Silver, David and Hubert, Thomas and Schrittwieser, Julian and Antonoglou, Ioannis and Lai, Matthew
+             and Guez, Arthur and Lanctot, Marc and Sifre, Laurent and Kumaran, Dharshan and Graepel, Thore
+             and Lillicrap, Timothy and Simonyan, Karen and Hassabis, Demis},
+  title   = {A general reinforcement learning algorithm that masters chess, shogi, and {Go} through self-play},
+  journal = {Science},
+  volume  = {362},
+  number  = {6419},
+  pages   = {1140--1144},
+  year    = {2018}
+}
+
+@article{schrittwieser2020muzero,
+  author  = {Schrittwieser, Julian and Antonoglou, Ioannis and Hubert, Thomas and Simonyan, Karen and Sifre, Laurent
+             and Schmitt, Simon and Guez, Arthur and Lockhart, Edward and Hassabis, Demis and Graepel, Thore
+             and Lillicrap, Timothy and Silver, David},
+  title   = {Mastering {Atari}, {Go}, chess and shogi by planning with a learned model},
+  journal = {Nature},
+  volume  = {588},
+  pages   = {604--609},
+  year    = {2020}
+}
+
+@inproceedings{ye2021efficientzero,
+  author    = {Ye, Weirui and Liu, Shaohuai and Kurutach, Thanard and Abbeel, Pieter and Gao, Yang},
+  title     = {Mastering {Atari} Games with Limited Data},
+  booktitle = {Advances in Neural Information Processing Systems (NeurIPS)},
+  volume    = {34},
+  year      = {2021}
+}
+
+@misc{hafner2023dreamerv3,
+  author       = {Hafner, Danijar and Pasukonis, Jurgis and Ba, Jimmy and Lillicrap, Timothy},
+  title        = {Mastering Diverse Domains through World Models},
+  year         = {2023},
+  eprint       = {2301.04104},
+  archivePrefix= {arXiv}
+}
+
+@inproceedings{ha2018worldmodels,
+  author    = {Ha, David and Schmidhuber, J{\"u}rgen},
+  title     = {Recurrent World Models Facilitate Policy Evolution},
+  booktitle = {Advances in Neural Information Processing Systems (NeurIPS)},
+  volume    = {31},
+  year      = {2018}
+}
+
+@inproceedings{chen2021dt,
+  author    = {Chen, Lili and Lu, Kevin and Rajeswaran, Aravind and Lee, Kimin and Grover, Aditya and Laskin, Michael
+               and Abbeel, Pieter and Srinivas, Aravind and Mordatch, Igor},
+  title     = {Decision Transformer: Reinforcement Learning via Sequence Modeling},
+  booktitle = {Advances in Neural Information Processing Systems (NeurIPS)},
+  volume    = {34},
+  year      = {2021}
+}
+
+@inproceedings{baker2022vpt,
+  author    = {Baker, Bowen and Akkaya, Ilge and Zhokov, Peter and Huizinga, Joost and Tang, Jie and Ecoffet, Adrien
+               and Houghton, Brandon and Sampedro, Raul and Clune, Jeff},
+  title     = {Video {PreTraining} ({VPT}): Learning to Act by Watching Unlabeled Online Videos},
+  booktitle = {Advances in Neural Information Processing Systems (NeurIPS)},
+  volume    = {35},
+  year      = {2022}
+}
+
+@article{reed2022gato,
+  author  = {Reed, Scott and Zolna, Konrad and Parisotto, Emilio and Colmenarejo, Sergio G{\'o}mez and Novikov, Alexander
+             and Barth-Maron, Gabriel and Gim{\'e}nez, Mai and Sulsky, Yury and Kay, Jackie and Springenberg, Jost Tobias
+             and others},
+  title   = {A Generalist Agent},
+  journal = {Transactions on Machine Learning Research},
+  year    = {2022}
+}
+
+@misc{wang2023voyager,
+  author       = {Wang, Guanzhi and Xie, Yuqi and Jiang, Yunfan and Mandlekar, Ajay and Xiao, Chaowei and Zhu, Yuke
+                  and Fan, Linxi and Anandkumar, Anima},
+  title        = {Voyager: An Open-Ended Embodied Agent with Large Language Models},
+  year         = {2023},
+  eprint       = {2305.16291},
+  archivePrefix= {arXiv}
+}
+
+@inproceedings{cobbe2020procgen,
+  author    = {Cobbe, Karl and Hesse, Chris and Hilton, Jacob and Schulman, John},
+  title     = {Leveraging Procedural Generation to Benchmark Reinforcement Learning},
+  booktitle = {Proceedings of the 37th International Conference on Machine Learning (ICML)},
+  series    = {PMLR},
+  volume    = {119},
+  year      = {2020}
+}
+
+@article{machado2018ale,
+  author  = {Machado, Marlos C. and Bellemare, Marc G. and Talvitie, Erik and Veness, Joel and Hausknecht, Matthew
+             and Bowling, Michael},
+  title   = {Revisiting the Arcade Learning Environment: Evaluation Protocols and Open Problems for General Agents},
+  journal = {Journal of Artificial Intelligence Research},
+  volume  = {61},
+  pages   = {523--562},
+  year    = {2018}
+}
+
+@article{sutton1999options,
+  author  = {Sutton, Richard S. and Precup, Doina and Singh, Satinder},
+  title   = {Between {MDPs} and semi-{MDPs}: A framework for temporal abstraction in reinforcement learning},
+  journal = {Artificial Intelligence},
+  volume  = {112},
+  number  = {1--2},
+  pages   = {181--211},
+  year    = {1999}
+}
+
+@inproceedings{laskin2023ad,
+  author    = {Laskin, Michael and Wang, Luyu and Oh, Junhyuk and Parisotto, Emilio and Spencer, Stephen
+               and Steigerwald, Richie and Strouse, DJ and Hansen, Steven and Filos, Angelos and Brooks, Ethan
+               and Gazeau, Maxime and Sahni, Himanshu and Singh, Satinder and Mnih, Volodymyr},
+  title     = {In-context Reinforcement Learning with Algorithm Distillation},
+  booktitle = {International Conference on Learning Representations (ICLR)},
+  year      = {2023}
+}
+
+@inproceedings{zhao2023act,
+  author    = {Zhao, Tony Z. and Kumar, Vikash and Levine, Sergey and Finn, Chelsea},
+  title     = {Learning Fine-Grained Bimanual Manipulation with Low-Cost Hardware},
+  booktitle = {Robotics: Science and Systems (RSS)},
+  year      = {2023}
+}
+
+% ---------------------------------------------------------------- architectures and encodings
+@inproceedings{vaswani2017attention,
+  author    = {Vaswani, Ashish and Shazeer, Noam and Parmar, Niki and Uszkoreit, Jakob and Jones, Llion
+               and Gomez, Aidan N. and Kaiser, {\L}ukasz and Polosukhin, Illia},
+  title     = {Attention Is All You Need},
+  booktitle = {Advances in Neural Information Processing Systems (NeurIPS)},
+  volume    = {30},
+  year      = {2017}
+}
+
+@inproceedings{zaheer2017deepsets,
+  author    = {Zaheer, Manzil and Kottur, Satwik and Ravanbakhsh, Siamak and P{\'o}czos, Barnab{\'a}s
+               and Salakhutdinov, Ruslan and Smola, Alexander},
+  title     = {Deep Sets},
+  booktitle = {Advances in Neural Information Processing Systems (NeurIPS)},
+  volume    = {30},
+  year      = {2017}
+}
+
+@inproceedings{lee2019settransformer,
+  author    = {Lee, Juho and Lee, Yoonho and Kim, Jungtaek and Kosiorek, Adam and Choi, Seungjin and Teh, Yee Whye},
+  title     = {Set Transformer: A Framework for Attention-based Permutation-Invariant Neural Networks},
+  booktitle = {Proceedings of the 36th International Conference on Machine Learning (ICML)},
+  series    = {PMLR},
+  volume    = {97},
+  pages     = {3744--3753},
+  year      = {2019}
+}
+
+@inproceedings{jaegle2021perceiver,
+  author    = {Jaegle, Andrew and Gimeno, Felix and Brock, Andy and Vinyals, Oriol and Zisserman, Andrew
+               and Carreira, Jo{\~a}o},
+  title     = {Perceiver: General Perception with Iterative Attention},
+  booktitle = {Proceedings of the 38th International Conference on Machine Learning (ICML)},
+  series    = {PMLR},
+  volume    = {139},
+  year      = {2021}
+}
+
+@inproceedings{rahaman2019spectral,
+  author    = {Rahaman, Nasim and Baratin, Aristide and Arpit, Devansh and Draxler, Felix and Lin, Min
+               and Hamprecht, Fred and Bengio, Yoshua and Courville, Aaron},
+  title     = {On the Spectral Bias of Neural Networks},
+  booktitle = {Proceedings of the 36th International Conference on Machine Learning (ICML)},
+  series    = {PMLR},
+  volume    = {97},
+  pages     = {5301--5310},
+  year      = {2019}
+}
+
+@inproceedings{tancik2020fourier,
+  author    = {Tancik, Matthew and Srinivasan, Pratul P. and Mildenhall, Ben and Fridovich-Keil, Sara
+               and Raghavan, Nithin and Singhal, Utkarsh and Ramamoorthi, Ravi and Barron, Jonathan T. and Ng, Ren},
+  title     = {Fourier Features Let Networks Learn High Frequency Functions in Low Dimensional Domains},
+  booktitle = {Advances in Neural Information Processing Systems (NeurIPS)},
+  volume    = {33},
+  year      = {2020}
+}
+
+@inproceedings{mildenhall2020nerf,
+  author    = {Mildenhall, Ben and Srinivasan, Pratul P. and Tancik, Matthew and Barron, Jonathan T.
+               and Ramamoorthi, Ravi and Ng, Ren},
+  title     = {{NeRF}: Representing Scenes as Neural Radiance Fields for View Synthesis},
+  booktitle = {European Conference on Computer Vision (ECCV)},
+  year      = {2020}
+}
+
+@inproceedings{perez2018film,
+  author    = {Perez, Ethan and Strub, Florian and de Vries, Harm and Dumoulin, Vincent and Courville, Aaron},
+  title     = {{FiLM}: Visual Reasoning with a General Conditioning Layer},
+  booktitle = {Proceedings of the AAAI Conference on Artificial Intelligence},
+  volume    = {32},
+  year      = {2018},
+  doi       = {10.1609/aaai.v32i1.11671}
+}
+
+@inproceedings{shazeer2017moe,
+  author    = {Shazeer, Noam and Mirhoseini, Azalia and Maziarz, Krzysztof and Davis, Andy and Le, Quoc
+               and Hinton, Geoffrey and Dean, Jeff},
+  title     = {Outrageously Large Neural Networks: The Sparsely-Gated Mixture-of-Experts Layer},
+  booktitle = {International Conference on Learning Representations (ICLR)},
+  year      = {2017}
+}
+
+@article{hochreiter1997lstm,
+  author  = {Hochreiter, Sepp and Schmidhuber, J{\"u}rgen},
+  title   = {Long Short-Term Memory},
+  journal = {Neural Computation},
+  volume  = {9},
+  number  = {8},
+  pages   = {1735--1780},
+  year    = {1997}
+}
+
+@misc{gu2023mamba,
+  author       = {Gu, Albert and Dao, Tri},
+  title        = {Mamba: Linear-Time Sequence Modeling with Selective State Spaces},
+  year         = {2023},
+  eprint       = {2312.00752},
+  archivePrefix= {arXiv}
+}
+
+% ---------------------------------------------------------------- perception / psychology
+@article{lee1976tau,
+  author  = {Lee, David N.},
+  title   = {A theory of visual control of braking based on information about time-to-collision},
+  journal = {Perception},
+  volume  = {5},
+  number  = {4},
+  pages   = {437--459},
+  year    = {1976},
+  doi     = {10.1068/p050437}
+}

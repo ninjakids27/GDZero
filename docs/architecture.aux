@@ -3,6 +3,7 @@
 \providecommand\HyField@AuxAddToFields[1]{}
 \providecommand\HyField@AuxAddToCoFields[2]{}
 \@writefile{toc}{\contentsline {paragraph}{How to read this.}{1}{section*.1}\protected@file@percent }
+\citation{schulman2017ppo}
 \@writefile{toc}{\contentsline {section}{\numberline {1}The problem}{3}{section.1}\protected@file@percent }
 \@writefile{toc}{\contentsline {section}{\numberline {2}Reinforcement learning in ten minutes}{3}{section.2}\protected@file@percent }
 \newlabel{sec:primer}{{2}{3}{Reinforcement learning in ten minutes}{section.2}{}}
@@ -19,9 +20,13 @@
 \newlabel{sec:learn}{{6}{6}{How it learns}{section.6}{}}
 \@writefile{toc}{\contentsline {subsection}{\numberline {6.1}PPO (the base learner)}{6}{subsection.6.1}\protected@file@percent }
 \newlabel{sec:ppo}{{6.1}{6}{PPO (the base learner)}{subsection.6.1}{}}
+\citation{ecoffet2021goexplore}
 \@writefile{toc}{\contentsline {subsection}{\numberline {6.2}Measuring progress: time survived, not distance}{7}{subsection.6.2}\protected@file@percent }
 \newlabel{sec:progress}{{6.2}{7}{Measuring progress: time survived, not distance}{subsection.6.2}{}}
 \@writefile{toc}{\contentsline {subsection}{\numberline {6.3}Practice mode (curriculum)}{7}{subsection.6.3}\protected@file@percent }
+\citation{resnick2018backplay}
+\citation{salimans2018montezuma}
+\citation{tancik2020fourier}
 \@writefile{toc}{\contentsline {subsection}{\numberline {6.4}Frontier search: finding a real run from 0\%}{8}{subsection.6.4}\protected@file@percent }
 \@writefile{toc}{\contentsline {subsection}{\numberline {6.5}Teaching the run to the network}{8}{subsection.6.5}\protected@file@percent }
 \@writefile{toc}{\contentsline {subsection}{\numberline {6.6}Time input: muscle memory}{8}{subsection.6.6}\protected@file@percent }
@@ -33,25 +38,109 @@
 \newlabel{sec:determinism}{{7}{10}{Making the game repeatable}{section.7}{}}
 \@writefile{toc}{\contentsline {section}{\numberline {8}The ladder: rated online levels by difficulty}{10}{section.8}\protected@file@percent }
 \newlabel{sec:ladder}{{8}{10}{The ladder: rated online levels by difficulty}{section.8}{}}
+\citation{wen2020copycat}
 \@writefile{toc}{\contentsline {section}{\numberline {9}Sight-reading}{11}{section.9}\protected@file@percent }
 \newlabel{sec:sight}{{9}{11}{Sight-reading}{section.9}{}}
+\citation{ross2011dagger}
+\citation{anthony2017exit}
+\citation{silver2018alphazero}
 \@writefile{toc}{\contentsline {section}{\numberline {10}Results so far}{12}{section.10}\protected@file@percent }
 \newlabel{sec:results}{{10}{12}{Results so far}{section.10}{}}
-\newlabel{sec:speed}{{10}{14}{Making search faster}{section*.4}{}}
-\@writefile{toc}{\contentsline {section}{\numberline {11}The journey: what failed, and what it taught}{15}{section.11}\protected@file@percent }
-\newlabel{sec:journey}{{11}{15}{The journey: what failed, and what it taught}{section.11}{}}
-\@writefile{toc}{\contentsline {section}{\numberline {12}Cutting-edge ideas, and whether they fit}{16}{section.12}\protected@file@percent }
-\@writefile{toc}{\contentsline {subsection}{\numberline {12.1}Decision Transformer and other sequence models}{16}{subsection.12.1}\protected@file@percent }
-\@writefile{toc}{\contentsline {subsection}{\numberline {12.2}Large language models as decision makers}{17}{subsection.12.2}\protected@file@percent }
-\@writefile{toc}{\contentsline {subsection}{\numberline {12.3}World models (DreamerV3, MuZero/EfficientZero)}{17}{subsection.12.3}\protected@file@percent }
-\@writefile{toc}{\contentsline {subsection}{\numberline {12.4}Search at decision time}{17}{subsection.12.4}\protected@file@percent }
-\@writefile{toc}{\contentsline {subsection}{\numberline {12.5}Learning from demonstrations at scale}{17}{subsection.12.5}\protected@file@percent }
-\@writefile{toc}{\contentsline {subsection}{\numberline {12.6}Population and curriculum methods}{17}{subsection.12.6}\protected@file@percent }
-\@writefile{toc}{\contentsline {subsection}{\numberline {12.7}Summary}{17}{subsection.12.7}\protected@file@percent }
-\@writefile{toc}{\contentsline {section}{\numberline {13}Road to Cataclysm}{18}{section.13}\protected@file@percent }
-\newlabel{sec:cata}{{13}{18}{Road to Cataclysm}{section.13}{}}
-\@writefile{toc}{\contentsline {section}{\numberline {A}Default settings}{19}{section.A}\protected@file@percent }
-\@writefile{toc}{\contentsline {section}{\numberline {B}Files and commands}{19}{section.B}\protected@file@percent }
-\@writefile{toc}{\contentsline {section}{\numberline {C}Glossary}{19}{section.C}\protected@file@percent }
-\newlabel{sec:glossary}{{C}{19}{Glossary}{section.C}{}}
-\gdef \@abspage@last{21}
+\newlabel{sec:faster}{{10}{14}{Is the AI getting faster? (progress charts)}{section*.4}{}}
+\newlabel{sec:speed}{{10}{16}{Making search faster}{section*.5}{}}
+\newlabel{sec:speedplan}{{10}{16}{Where search time goes, and the plan to cut it (Dec 7)}{section*.6}{}}
+\newlabel{sec:legit}{{10}{18}{The model that counts: no clock, one network family}{section*.7}{}}
+\@writefile{toc}{\contentsline {section}{\numberline {11}The journey: what failed, and what it taught}{19}{section.11}\protected@file@percent }
+\newlabel{sec:journey}{{11}{19}{The journey: what failed, and what it taught}{section.11}{}}
+\citation{li_gdcnn}
+\citation{fontaine2024gd}
+\citation{tariolle2026dashvmc}
+\citation{ha2018worldmodels}
+\@writefile{toc}{\contentsline {section}{\numberline {12}A theory of the GD problem, and a network built for it}{20}{section.12}\protected@file@percent }
+\newlabel{sec:theory}{{12}{20}{A theory of the GD problem, and a network built for it}{section.12}{}}
+\citation{ross2011dagger}
+\citation{rahaman2019spectral}
+\citation{tancik2020fourier,mildenhall2020nerf}
+\citation{lee1976tau}
+\citation{zaheer2017deepsets,lee2019settransformer}
+\citation{vaswani2017attention,jaegle2021perceiver}
+\citation{mnih2015dqn}
+\@writefile{toc}{\contentsline {subsection}{\numberline {12.1}Earlier work on Geometry Dash}{21}{subsection.12.1}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {12.2}The game as a control problem}{21}{subsection.12.2}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {12.3}Six properties of GD and what each demands}{21}{subsection.12.3}\protected@file@percent }
+\citation{perez2018film}
+\citation{shazeer2017moe}
+\citation{hochreiter1997lstm,gu2023mamba}
+\citation{wen2020copycat}
+\citation{laskin2023ad}
+\citation{zhao2023act}
+\citation{sutton1999options}
+\@writefile{toc}{\contentsline {subsection}{\numberline {12.4}GDZero-Net: the proposed model}{22}{subsection.12.4}\protected@file@percent }
+\citation{schrittwieser2020muzero}
+\@writefile{toc}{\contentsline {subsection}{\numberline {12.5}How architectures are compared}{23}{subsection.12.5}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {12.6}First results}{23}{subsection.12.6}\protected@file@percent }
+\newlabel{sec:archresults}{{12.6}{23}{First results}{subsection.12.6}{}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {12.7}Cleaning the labels, with GD as the judge}{23}{subsection.12.7}\protected@file@percent }
+\newlabel{sec:clean}{{12.7}{23}{Cleaning the labels, with GD as the judge}{subsection.12.7}{}}
+\citation{ross2011dagger}
+\citation{chen2021dt}
+\citation{reed2022gato}
+\@writefile{toc}{\contentsline {subsection}{\numberline {12.8}The real test: sight-reading levels nobody trained on}{24}{subsection.12.8}\protected@file@percent }
+\newlabel{sec:exam}{{12.8}{24}{The real test: sight-reading levels nobody trained on}{subsection.12.8}{}}
+\@writefile{toc}{\contentsline {section}{\numberline {13}Cutting-edge ideas, and whether they fit}{24}{section.13}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {13.1}Decision Transformer and other sequence models}{24}{subsection.13.1}\protected@file@percent }
+\citation{wang2023voyager}
+\citation{ha2018worldmodels,hafner2023dreamerv3,schrittwieser2020muzero,ye2021efficientzero}
+\citation{hester2018dqfd}
+\citation{baker2022vpt}
+\@writefile{toc}{\contentsline {subsection}{\numberline {13.2}Large language models as decision makers}{25}{subsection.13.2}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {13.3}World models (DreamerV3, MuZero/EfficientZero)}{25}{subsection.13.3}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {13.4}Search at decision time}{25}{subsection.13.4}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {13.5}Learning from demonstrations at scale}{25}{subsection.13.5}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {13.6}Population and curriculum methods}{25}{subsection.13.6}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {13.7}Summary}{26}{subsection.13.7}\protected@file@percent }
+\@writefile{toc}{\contentsline {section}{\numberline {14}Road to Cataclysm}{26}{section.14}\protected@file@percent }
+\newlabel{sec:cata}{{14}{26}{Road to Cataclysm}{section.14}{}}
+\@writefile{toc}{\contentsline {section}{\numberline {A}Default settings}{27}{section.A}\protected@file@percent }
+\@writefile{toc}{\contentsline {section}{\numberline {B}Files and commands}{28}{section.B}\protected@file@percent }
+\@writefile{toc}{\contentsline {section}{\numberline {C}Glossary}{28}{section.C}\protected@file@percent }
+\newlabel{sec:glossary}{{C}{28}{Glossary}{section.C}{}}
+\bibstyle{plainnat}
+\bibdata{references}
+\bibcite{anthony2017exit}{{1}{2017}{{Anthony et~al.}}{{Anthony, Tian, and Barber}}}
+\bibcite{baker2022vpt}{{2}{2022}{{Baker et~al.}}{{Baker, Akkaya, Zhokov, Huizinga, Tang, Ecoffet, Houghton, Sampedro, and Clune}}}
+\bibcite{chen2021dt}{{3}{2021}{{Chen et~al.}}{{Chen, Lu, Rajeswaran, Lee, Grover, Laskin, Abbeel, Srinivas, and Mordatch}}}
+\bibcite{ecoffet2021goexplore}{{4}{2021}{{Ecoffet et~al.}}{{Ecoffet, Huizinga, Lehman, Stanley, and Clune}}}
+\bibcite{fontaine2024gd}{{5}{2024}{{Fontaine}}{{}}}
+\bibcite{gu2023mamba}{{6}{2023}{{Gu and Dao}}{{}}}
+\bibcite{ha2018worldmodels}{{7}{2018}{{Ha and Schmidhuber}}{{}}}
+\bibcite{hafner2023dreamerv3}{{8}{2023}{{Hafner et~al.}}{{Hafner, Pasukonis, Ba, and Lillicrap}}}
+\bibcite{hester2018dqfd}{{9}{2018}{{Hester et~al.}}{{Hester, Vecerik, Pietquin, Lanctot, Schaul, Piot, Horgan, Quan, Sendonaris, Osband, Dulac-Arnold, Agapiou, Leibo, and Gruslys}}}
+\bibcite{hochreiter1997lstm}{{10}{1997}{{Hochreiter and Schmidhuber}}{{}}}
+\bibcite{jaegle2021perceiver}{{11}{2021}{{Jaegle et~al.}}{{Jaegle, Gimeno, Brock, Vinyals, Zisserman, and Carreira}}}
+\bibcite{laskin2023ad}{{12}{2023}{{Laskin et~al.}}{{Laskin, Wang, Oh, Parisotto, Spencer, Steigerwald, Strouse, Hansen, Filos, Brooks, Gazeau, Sahni, Singh, and Mnih}}}
+\bibcite{lee1976tau}{{13}{1976}{{Lee}}{{}}}
+\bibcite{lee2019settransformer}{{14}{2019}{{Lee et~al.}}{{Lee, Lee, Kim, Kosiorek, Choi, and Teh}}}
+\bibcite{li_gdcnn}{{15}{n.d.}{{Li and Rafferty}}{{}}}
+\bibcite{mildenhall2020nerf}{{16}{2020}{{Mildenhall et~al.}}{{Mildenhall, Srinivasan, Tancik, Barron, Ramamoorthi, and Ng}}}
+\bibcite{mnih2015dqn}{{17}{2015}{{Mnih et~al.}}{{Mnih, Kavukcuoglu, Silver, Rusu, Veness, Bellemare, Graves, Riedmiller, Fidjeland, Ostrovski, et~al.}}}
+\bibcite{perez2018film}{{18}{2018}{{Perez et~al.}}{{Perez, Strub, de~Vries, Dumoulin, and Courville}}}
+\bibcite{rahaman2019spectral}{{19}{2019}{{Rahaman et~al.}}{{Rahaman, Baratin, Arpit, Draxler, Lin, Hamprecht, Bengio, and Courville}}}
+\bibcite{reed2022gato}{{20}{2022}{{Reed et~al.}}{{Reed, Zolna, Parisotto, Colmenarejo, Novikov, Barth-Maron, Gim{\'e}nez, Sulsky, Kay, Springenberg, et~al.}}}
+\bibcite{resnick2018backplay}{{21}{2018}{{Resnick et~al.}}{{Resnick, Raileanu, Kapoor, Peysakhovich, Cho, and Bruna}}}
+\bibcite{ross2011dagger}{{22}{2011}{{Ross et~al.}}{{Ross, Gordon, and Bagnell}}}
+\bibcite{salimans2018montezuma}{{23}{2018}{{Salimans and Chen}}{{}}}
+\bibcite{schrittwieser2020muzero}{{24}{2020}{{Schrittwieser et~al.}}{{Schrittwieser, Antonoglou, Hubert, Simonyan, Sifre, Schmitt, Guez, Lockhart, Hassabis, Graepel, Lillicrap, and Silver}}}
+\bibcite{schulman2017ppo}{{25}{2017}{{Schulman et~al.}}{{Schulman, Wolski, Dhariwal, Radford, and Klimov}}}
+\bibcite{shazeer2017moe}{{26}{2017}{{Shazeer et~al.}}{{Shazeer, Mirhoseini, Maziarz, Davis, Le, Hinton, and Dean}}}
+\bibcite{silver2018alphazero}{{27}{2018}{{Silver et~al.}}{{Silver, Hubert, Schrittwieser, Antonoglou, Lai, Guez, Lanctot, Sifre, Kumaran, Graepel, Lillicrap, Simonyan, and Hassabis}}}
+\bibcite{sutton1999options}{{28}{1999}{{Sutton et~al.}}{{Sutton, Precup, and Singh}}}
+\bibcite{tancik2020fourier}{{29}{2020}{{Tancik et~al.}}{{Tancik, Srinivasan, Mildenhall, Fridovich-Keil, Raghavan, Singhal, Ramamoorthi, Barron, and Ng}}}
+\bibcite{tariolle2026dashvmc}{{30}{2026}{{Tariolle and Yger}}{{}}}
+\bibcite{vaswani2017attention}{{31}{2017}{{Vaswani et~al.}}{{Vaswani, Shazeer, Parmar, Uszkoreit, Jones, Gomez, Kaiser, and Polosukhin}}}
+\bibcite{wang2023voyager}{{32}{2023}{{Wang et~al.}}{{Wang, Xie, Jiang, Mandlekar, Xiao, Zhu, Fan, and Anandkumar}}}
+\bibcite{wen2020copycat}{{33}{2020}{{Wen et~al.}}{{Wen, Lin, Darrell, Jayaraman, and Gao}}}
+\bibcite{ye2021efficientzero}{{34}{2021}{{Ye et~al.}}{{Ye, Liu, Kurutach, Abbeel, and Gao}}}
+\bibcite{zaheer2017deepsets}{{35}{2017}{{Zaheer et~al.}}{{Zaheer, Kottur, Ravanbakhsh, P{\'o}czos, Salakhutdinov, and Smola}}}
+\bibcite{zhao2023act}{{36}{2023}{{Zhao et~al.}}{{Zhao, Kumar, Levine, and Finn}}}
+\gdef \@abspage@last{32}

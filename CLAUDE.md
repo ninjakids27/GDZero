@@ -53,6 +53,11 @@ attempts as possible, and eventually sightread unseen levels.
   time table, frontier progress per 10% and search-method totals. **Use the report to
   update docs/architecture.tex instead of watching the training log** (cheap on tokens).
   Levels 1-10 predate both: their numbers in the PDF came from logs.
+- `trainer/gdzero/plot.py` (`python -m gdzero plot`): progress charts for the PDF,
+  `docs/figures/progress3d.pdf` (tier x n-th level of the tier x minutes to beat, log) and
+  `progress2d.pdf` (one panel per tier; no cross-tier trend line, easier levels would pass for
+  "faster"). Reads `campaign` + every run with a ladder in campaign.json. Rerun it and recompile
+  the PDF after ladder/demon runs.
 - Protocol v3: `ActionPayload.arg` (level ID for `CmdLoadLevel`) and `MsgStatus` (trainer
   → mod before an action, at most 4/s) carrying phase and progress for the HUD.
 - Protocol v4: `MsgReplay` (trainer → mod before an action): one byte per decision *after*
@@ -77,7 +82,40 @@ attempts as possible, and eventually sightread unseen levels.
   `runs/*/demos/*.npz`; saved to `runs/generalist/generalist.pt`. `--watch` retrains when new
   demos appear (autopilot `-Sightread`); `--curve 5,10,17` = held-out learning curve. The
   trainer gives every new ladder level one greedy attempt with it before searching
-  (`SIGHT-READ ...%`, journal `sightread`, campaign row `sightread`).
+  (`SIGHT-READ ...%`, journal `sightread`, campaign row `sightread`). It is also a frontier
+  explorer (`--frontier-sight 0.25`, taken from the policy's share; journal `by: sight-reader`),
+  reloaded at each level start and every 500 attempts: the one part of search that improves
+  from level to level (the transfer the progress charts should show).
+- **Progress bars** (`progress.py`, `python -m gdzero progress [--watch]`): ASCII bars per recent run
+  (harvest: harvested+failed of the shard's whole list, from campaign.json `pool_total`; the current
+  level's search minutes vs its tier limit `tier_minutes`; best run %) and for `runs/archbench.log`
+  (folds done, minutes left). Harvest trainers also log `[progress] ...` once a minute and send the same
+  line to GD's HUD description; GD's "levels X/Y" counts harvested levels in harvest mode.
+- **Architecture benchmark** (`archbench.py`, `python -m gdzero archbench [--arch NAME|JSON]
+  [--seeds N]`, `--list` = leaderboard): the standard offline test for a network design. Every
+  saved exact run (`sightread.find_demos`, sight-reader inputs), 5-fold split *by level* with a
+  fixed split seed (each level scored by a network that never saw it), same budget for every
+  arch (2,000 steps x 512, AdamW 3e-4). Scores: mistakes per 10 s (missed/extra press starts,
+  +-2 decisions; main score, lower = better), onset F1, reach (share of the run before the first
+  mistake; harsh, ~0 now), balanced accuracy, params, batch-1 ms/act. Results append to
+  `runs/archbench/results.csv` with the level count: compare only rows with the same levels and
+  steps. A proxy: random-search runs contain presses that didn't matter. The real test stays the
+  sight-read exam in GD. Add a new architecture to `model.build_model` and `archbench.LINEUP`.
+  New Dec 11 (docs section "A theory of the GD problem"): transformer options `fourier=6` (hitbox
+  edges + multi-scale sin/cos of edges and time-to-reach, `model.FourierEdges`) and `film=True`
+  (mode flags player[2:13] scale/shift object tokens), and `arch="raster"` (`GDRasterNet`: objects
+  drawn into a 7-channel 48x54 egocentric grid of 15-unit cells with soft edges, small CNN). The
+  demos stay in RAM and training uses bf16 (`--gpu-mem GB` caps memory next to the harvest).
+  **Don't run it next to the 4-GD harvest:** Dec 11 it took ~10 min per fold there, filled GPU
+  memory to 11.7/12 GB and a harvest trainer missed GD's 15 s reply limit twice (GD reconnected).
+  No baseline numbers yet: run `archbench --seeds 2` while the harvest is stopped.
+- `--ladder-start easy-demon` starts a new ladder at that tier (ignored once campaign.json
+  exists). 50-demon run: `tools/autopilot.ps1 -Run demons -Campaign ladder -Sightread
+  -TrainerArgs "--clones 0 --ladder-start easy-demon --ladder-per-tier 50"`. More levels of
+  one tier: `python -m gdzero levels --tiers easy-demon --pages 20 --max-page 150` (merges).
+- A ladder level is "unavailable" only when GD falls back to main level 1; any other level
+  (opened by hand) just gets the requested level asked for again (Dec 7 a hand-opened level
+  dropped Fluorescent, restored to todo).
 - **Progress = time survived** (`search.progress_x`): the trainer sets `step.x = tick * 311.58/240`
   (normal-speed units). Frontier tests, rewards and the explorer all use it; frontier files
   derive x from their length. x stalled in Dash's sideways/leftward sections (GD's percent is
@@ -236,7 +274,9 @@ Newest last. Fake-game numbers come from `tools/experiment.sh` (8 min, one level
 - **Level budget:** `--level-budget 20` (min): not beaten in time -> fresh network, retrained
   from the saved exact run. Per-level models: `<run>/beaten_<level>.pt` (Watch AI loads it).
 - **Architecture write-up:** `docs/architecture.tex` -> `docs/architecture.pdf` (MiKTeX:
-  `%LOCALAPPDATA%/Programs/MiKTeX/miktex/bin/x64/pdflatex.exe`, run twice for the TOC).
+  `%LOCALAPPDATA%/Programs/MiKTeX/miktex/bin/x64/pdflatex.exe`). Since Dec 11 citations live in
+  `docs/references.bib` (natbib, plainnat, `\citep`/`\citet`): build = pdflatex, `bibtex architecture`,
+  pdflatex twice. Cite every outside idea; check new .bib entries against arXiv/publisher pages.
 - **Campaign smoke test:** levels 300-301 at length 1500: level 300 beaten by the AI and
   the trainer moved to 301 within 9 s.
 - **Campaign, unattended (real GD):** levels 1-7 beaten from 0% by the AI, each passing its
@@ -324,6 +364,162 @@ Newest last. Fake-game numbers come from `tools/experiment.sh` (8 min, one level
   progress, and every other installed mod's hooks; Mega Hack hooks update/postUpdate/
   updateVisibility) is 63-74%. Next: measure with the other mods disabled (user's choice), and
   if decoration still matters, strip it from the level string before objects are created.
+- **Search-speed work (Dec 7 evening; PDF subsection "Where search time goes").**
+  1. *Measured:* perf medians over 5,513 lines: 6,200 decisions/s, 2 attempts/s, **99% of
+     decisions replay known prefixes**, "other" (GD update outside our timers, incl. other mods'
+     hooks) 81%, trainer 7%. Search = re-watching the frontier from 0% every attempt.
+  2. *Tools:* `tools/restore-probe.ps1 -Percent 50` (mod `--geode:gdzero-restore-probe=P` during
+     `verify`: save at P%, finish, restore, replay the rest, log first differing decision; verify's
+     WON = the restored half wins). `tools/bench.ps1 -Name X [-TrainerArgs ..] [-GD ..] [-Port ..]`
+     (fresh run on main 15-17, sight-reader + clones off, stops when all have an exact run or 45
+     min; per-level `exact_minutes` from campaign.json). `tools/training-gd.ps1` -> `C:\GDZero-GD`
+     (hard-linked GD, only GDZero + node-ids; **rerun after every mod build**, it copies the
+     .geode). `autopilot -Instances N` + `--ladder-shard k/N`. Autopilot GDs skip
+     `AppDelegate::trySaveGame` (shared save files).
+  3. *Restore probe: bit-exact* on all 20 levels (ToE's run is stale): x, y, yVel, on-ground equal
+     on every decision of the restored half, all win; only the cube's visual rotation differs.
+     Probe snapshots were taken grounded + button released. (Old stitching drift = player copy
+     without copyAttributes + unseeded randomness.) Probe bugs fixed on the way: state not reset on
+     a new level (init), off-by-one in the comparison.
+  4. *Bench round 1 (3 side by side, v6 mod):* Electrodynamix exact run: clones16 4.3 min,
+     nomods (training GD) 4.2 min (then Hexagon Force 9.3, Blast Processing 3.9 min); base trainer
+     **crashed** at 5 min on `os.replace(campaign.json)` PermissionError (bench.ps1 polls the file)
+     while behind both (79% at 5.1 min vs 91%/96% at ~3.9 min). Fixed: Campaign.save uses
+     `search.replace_retry` and never raises. Rerun as `bench-base2` (the crashed run stays
+     in `runs/bench-base`, log `runs/bench-base.log`). nomods GD ran
+     ~10,000 decisions/s vs ~7,100. clones16 on Hexagon Force: 23 mismatches of 60 verifications
+     (clones change the level; verification catches it). bench.ps1's decisions/s line can read the
+     wrong GD's log when two GDs share a folder (started in the same second).
+  5. *Protocol v7 snapshot search (`--snapshots N`, default 0).* `CmdSnapshot` with a prefix reply:
+     the old snapshot is dropped at once; the mod saves (createCheckpoint + hidden PlayerObject via
+     copyAttributes) in the postUpdate where the replayed inputs run out, only if the button is
+     released (trainer trims the cut to a release) and **grounded or flying** (see 7). Every reset
+     cancels a pending request. `CmdRestore` in a terminal reply: the reset puts the checkpoint
+     **directly into m_checkpointArray** (NOT storeCheckpoint), sets m_isPracticeMode for that one
+     resetLevel, removes it again, copyAttributes back, tick = snapshot tick, new episode. Trainer:
+     restores for N attempts while the frontier is unchanged and nothing else is due; a restored
+     attempt must have tick == len(prefix)*frame_skip (else counted `restore_wrong_tick`, played,
+     ignored); it sets `_bp_episode` (end-of-attempt bookkeeping only runs for it: first version
+     silently dropped every restored improvement) and `_branch_ep`, so farther runs are candidates
+     replayed from 0% (journal `by: verified branch`). Off with clones. Fake game mirrors all of it
+     (fake level 300 length 20000: exact run 63 s -> 40 s, one sample, 0 mismatches).
+  6. *First GD runs hung:* GD crashed in GJBaseGameLayer::preUpdateVisibility -> CCNode::addComponent
+     (null): storeCheckpoint in practice mode adds a checkpoint diamond to the level per restore;
+     releasing an old snapshot freed it while the level still drew it. A crash shows as GD idle
+     (0% CPU, "responding") with a `GeodeCrashHandlerWindow` waiting for a click and the trainer
+     idle in recv; check `<GD>/geode/crashlogs`. Fixed by the direct array insert. Debug aids:
+     py-spy for the trainer (`C:/Users/Adami/AppData/Roaming/Python/Python313/Scripts/py-spy.exe
+     dump --pid N`); test mod builds in `C:\GDZero-GD` because a GD started from the Steam folder
+     can't unzip a new build while another GD from that folder runs ("Failed to unzip ... Access
+     is denied" -> GDZero not loaded, GD sits in the menu).
+  7. *After the crash fix (Electrodynamix, training GD, 2.5 min):* ~8 attempts/s (was ~2), 1,100
+     restores, no crash, but 18 mismatches of 104 verifications. Grounded-or-flying snapshots: 17 of
+     76, no better. **Probe on Electrodynamix at 25/30/35%:** 25% exact; 30% no qualifying point;
+     35% (decision 1700) differs from decision 1 after the restore (yVel 3.88 vs 2.99, airborne):
+     a ship restored mid-flight is not exact. Snapshots now **on the ground only, all modes**.
+  8. *Ground-only, 3 min:* 81 snapshots of 504 cuts, 451 restores, 5 mismatches of 34
+     verifications, all at 33.6-35.4% of Electrodynamix (some level state there isn't restored by
+     GD's checkpoint; verification catches it, the frontier stays real). **Not faster yet:** 41.5%
+     at 3 min vs ~64% for bench-base2 (5.4 vs 3.2 attempts/s). Causes: few cuts qualify (most
+     attempts still full replays, 97% of decisions replayed), and 8 attempts from one identical
+     state lose the variety of a fresh random cut (0.2-8 s before the death) per attempt.
+  9. *Bench round 2:* `bench-base2` (alone for its second half): exact runs 6.1 / 7.5 / 8.0 min on
+     15/16/17 (Dec 6: 5.9/5.9/7.1), 0 prefix deaths. Round 1 nomods: 4.2 / 9.3 / 3.9 (total 17.4
+     vs 21.6). clones16: 4.3 on 15, no run on 16 within 45 min (23/60 candidates mismatched).
+     One sample per level: suggestive only.
+  10. *Snapshot search v2 = protocol v8 (built, Dec 7 evening).* `CmdSnapshot` arg = (slots << 16) |
+     window decisions: during the next full prefix replay the mod saves up to `slots` grounded +
+     released states spread over the last `window` decisions before the replay ends (`SnapSlot`
+     array in `Agent`, `maybeTakeSnapshot` in postUpdate). `CmdRestore` arg = slot (mod takes it
+     modulo the slots taken). Trainer (`--snapshots N --snapshot-slots 8`): a plain rewind cut
+     0.2-0.5 s before the frontier's end with a window of min(8, 1 + fails/40) s; then N attempts
+     restore a random slot (prefix = frontier.actions[:tick/fs]); restored runs are candidates
+     verified from 0%; snapshots switch off for a level when >30% of >= 10 verifications mismatch.
+     Fake game mirrors it (level 300 len 20000: 32 s vs v1 40 s vs none 63 s). **Real GD
+     (Electrodynamix, training GD, --snapshots 24): exact run in 3.5 min** (base2 6.1, nomods 4.2;
+     one sample), 559 snapshots, 1,468 restores, 11/63 verifications mismatched, no crash.
+     Not benched on 16/17 yet. Not default yet (`--snapshots 0`).
+- **Legit model (Dec 7 night; the user's definition, see memory "legit-model-goal").** The model
+  that counts has **no time input** (sees player + objects only), the held flag zeroed, the
+  sight-reader's architecture (`sightread.CONFIG`, transformer 0.84M), and is one model in two
+  networks: the generalist (`sightread --watch`, all levels) + a per-level copy fine-tuned on the
+  level (`beaten_<level>.pt` = the adapter). Search/snapshots/demos/backplay are only teachers; a
+  level is beaten only by a greedy 0-100% exam of the network. Time-input (MLP) results are
+  engineering baselines, not progress. Implemented as `train --legit`: forces that architecture,
+  zeroes player[15] on every observation and in demos (`sightread.prep_player`), every new level /
+  budget scrap starts from `runs/generalist/generalist.pt` (`Trainer._new_network`; random if
+  missing or another architecture), `--level-budget` default 60 min instead of 20. Smoke (fake,
+  random init): exam passed in 12 s. First real run: `runs/legit` (main levels, the 21 campaign
+  exact runs copied in as demos, so it goes straight to clone -> backplay -> exams).
+  **First result: Stereo Madness beaten legitimately** (greedy 0-100%, no time input) after
+  9.8 min of measured training. Cloning can't reach 100% without a clock, so it ran all 20,000
+  steps (528 s, 98.3% of inputs matched; the time-free MLP of Dec 6 plateaued at 75-96%).
+  Exams 10.8 / 6.5 / 10.8 / 16.3 / 9.6 / 9.6%, then a pass while backplay was only at 81%.
+  Back On Track beaten too (11.2 min measured; first exam 81%, then 13-95% swings for ~25 min:
+  PPO updates flip early inputs; candidate fix: keep the best-exam weights). Done since:
+  Polargeist beaten (20.1 min; 46 exams, most dying at 1.6/3.3/5.9%: the *start* of the level
+  degrades while backplay trains only after k; candidate fix: some takeovers at random points
+  in [0, k], or the best-exam weights). Levels 1-7 all beaten legitimately, minutes of
+  measured training (BC ~9 min each not included): 9.8 / 11.2 / 20.1 / 21.3 / 19.3 / 9.1 / 12.4.
+  Done since:
+  BC stops after 3,000 steps without a 0.1% gain (--legit only; the running trainer predates it).
+  Idea if cloning time matters: stop BC early when accuracy plateaus (legit runs never hit 100%).
+- **Harvest speed (Dec 11 evening; standing order from the user: always look for speedups).**
+  4 harvest GDs ran at only 220-4,700 decisions/s (one GD alone: ~10,000), waiting on their trainer
+  50-60% of the time, CPU 82-90%, GPU 88-95%. Causes and fixes, measured from GD's perf lines:
+  (1) `archbench` at normal priority spun ~16 cores (torch's default CPU threads busy-wait, sharing
+  hyperthreads with the GDs; idle priority didn't help): it now uses 2 threads, below-normal
+  priority, fp16->fp32 on the GPU. (2) Harvest learners: `--gpu-share 0.25` (in harvest the policy is
+  only one explorer). (3) **Acting on the CPU** (`--actor-device auto`, = CPU for the MLP): batch-1
+  latency CPU 0.32 ms median / 0.49 ms p99 vs busy GPU 0.77 / 10.9 ms. One GD went 900 -> 2,600
+  decisions/s, trainer share 55% -> 12%. The transformer stays on the GPU (CPU 3.0 ms median vs 1.5).
+  (4) Adaptive harvest limit: Vitality ii failed at 95.6% and GD12 at 91.1% after their full tier
+  time; now a level whose best run reaches `--harvest-extend-pct 80` gets twice the time. Their saved
+  frontiers (`runs/harvest-k/frontier/`) could be revisited later (failed rows aren't resampled).
+  Still open: GPU contention for the sight-reader explorer while a benchmark runs; more GD
+  instances once the CPU has room (it's at ~65% now).
+- **Demo label cleaning (Dec 12, `clean.py`, `python -m gdzero clean [--export RUN]`).** A hold
+  segment is a no-op (label -> 0) when, from 1 decision before to 2 after, the player is a cube or
+  ball, airborne, no orb/dual, gravity unchanged and in pure free fall (y velocity monotone, change
+  <= 0.09/decision, y continuous). Verified in GD: cleaned copies exported to a scratch run and
+  replayed with `verify` (GD on port 27970). Rule v1 (no velocity check) broke 44/49 runs: a
+  landing or orb *inside* a decision's 4 ticks is invisible in the per-decision observations
+  (jump on landing). v2 (monotone) broke 1/49 (Destiny 92.9%): bisecting segments in GD found a
+  drop orb fired by a held press (vy -0.06 -> -1.0, along gravity, orb flag never set). v3 (size
+  bound): **48/48 cleaned runs win** (ToE stale as always), 22,077 -> 15,558 press starts
+  (29.5% provably no-ops; Stereo Madness 971 -> ~400). `DemoSet(clean=True)`, `sightread --clean`,
+  `archbench --clean` (train) / `--score-clean` (score only presses that can matter; compare only
+  rows scored the same way). Bisect helper idea: clean a subset of segments, verify, halve.
+  **Result (archbench, 50 levels, 1 seed, scored @clean): raw-trained 30.5 mistakes/10s, F1 0.468,
+  bal-acc 0.611; clean-trained 30.6 / 0.430 / 0.603: no gain.** Label noise isn't what limits
+  sight-reading; the generalist stays on raw labels. (Scored on raw labels the same net reads 45.)
+- **Sight-reader explorer on the CPU (Dec 12).** Harvest GDs ran 300-2,000 decisions/s with the
+  trainer at 50-75% of GD's time; py-spy on one trainer: 86% of the main thread in
+  `Stream.synchronize` of the sight-reader's GPU actor (the CUDA graph of the transformer, created
+  on the GPU regardless of `--actor-device`). Batch-1 latency under harvest load: GPU 12.7 ms median /
+  37 ms p99, CPU (2 threads) 3.1 ms, CPU with the object rows trimmed to the filled ones 2.4 ms
+  (`Actor.trim`, transformer only, identical outputs to 1e-7). `--actor-device auto` = CPU for every
+  acting network now, the sight-reader included. Also: autopilot `-Sightread` no longer starts a
+  second watcher when one runs (two overwrite generalist.pt).
+- **Held-out sight-read exam (Dec 12, `exam.py`, `python -m gdzero exam --port 27970`; `--list` =
+  the curve).** The generalist plays each of the 20 `levels/heldout.json` levels once, greedily, in
+  its own GD (launch one with the autopilot args, `--geode:gdzero-port=27970`, first level
+  62865428; ~45 s per level, mostly downloads). Results append to `runs/exams/heldout.csv` with
+  the generalist's steps and level count: **the measure of the goal**. Baseline (generalist 44,000
+  steps, 27 levels): **mean 2.3%, median 1.4%**; best Distant Horizon (easy) 16.9%, most die in the
+  first 1-3%. Its *training* balanced accuracy is 0.90 vs ~0.6 held out: it memorises levels; more
+  levels (harvest) and less label noise (clean.py) are the levers. Rerun after each big retrain.
+  Diagnosis on 12 harvested levels the generalist never saw: it *does* press near real presses
+  (max p in [-6, +2] around an onset > 0.5 for 73%), so "spread-out timing probability never crosses
+  0.5" is not the failure. It also presses where the run didn't: cube on-ground frames >= 8
+  decisions from any press: 13% pressed; airborne 30% (harmless); on 6/12 levels the first such
+  ground press comes in the first 4% of the run, matching exam deaths at 1-3%. Offline numbers
+  can't say which press is fatal; on-policy correction (DAgger-like, GD tells what kills) is the
+  principled fix for this compounding error.
+- **sightread --watch kept every demo on the GPU** (~2 GB with 50 levels): with 4 harvest GDs and
+  archbench the card hit 11.7/12 GB and 100% utilisation and GD itself crawled (6-1,000
+  decisions/s, "other"/visibility ~100%: GD renders on the same GPU). The watcher now keeps demos in
+  RAM, trains in bf16 and uses 2 CPU threads (6.9 GB after the restart).
 - **Next ideas to test:** exact state save/restore in the mod (explore from just before
   the death instead of replaying the prefix: the remaining 98% of simulated decisions;
   also the basis for look-ahead search toward Cataclysm), backplay success measured greedily (sampling noise compounds over
@@ -331,7 +527,125 @@ Newest last. Fake-game numbers come from `tools/experiment.sh` (8 min, one level
   timing, curriculum by level difficulty, then sightreading tests on unseen levels toward
   Cataclysm.
 
-## Status / start of next session (updated Dec 7, night)
+## Status / start of next session (updated Dec 12, ~20:30)
+
+- **Overall goal (user, Dec 12): show that the model generalises across GD levels** (held-out exam
+  `gdzero exam`, `FIRST LOOK` of the shared-network legit run, minutes per level falling). Train for
+  days, not hours: **the project moves to the user's laptop, AMD GPU + EndeavourOS (Arch Linux).**
+- **Everything stopped Dec 12 ~20:30 and committed** for the move. State at the stop: 30 levels
+  harvested (57 demos over all runs), generalist 52,000 steps / 53 levels, held-out exam mean 2.6%,
+  legit-shared still on Stereo Madness (exams up to 75%, swinging; best-exam restore just added).
+  `trainer/runs/` (3.2 GB) is gitignored: copy it by hand (at least generalist/, harvest-*/,
+  legit-shared/, campaign/demos, exams/), plus the built mod `adam-ibrahim.gdzero.geode` from
+  `<Steam GD>/geode/mods/`.
+- **Laptop port, to do (nothing tested on Linux yet):**
+  1. *GD + Geode:* GD under Steam Proton; install Geode with its Linux/Wine installer. The built
+     `.geode` is a Windows DLL and runs under Proton as is; rebuilding the mod on Linux needs
+     Geode's cross-compile setup (clang-cl + xwin) or a Windows machine. The mod talks TCP
+     127.0.0.1, which crosses the Wine boundary. Launch arguments (`--geode:gdzero-autopilot=true
+     --geode:gdzero-port=N ...`) go through Steam launch options or `proton run`; several GD
+     instances need separate Proton prefixes/copies (like `C:\GDZero-GD`).
+  2. *PyTorch on AMD:* install the ROCm build of torch (download.pytorch.org/whl/rocm...). ROCm
+     torch still calls the device "cuda", so the code paths stay; check `torch.cuda.is_available()`.
+     Laptop/integrated Radeon chips may need `HSA_OVERRIDE_GFX_VERSION` (e.g. 11.0.0 for gfx1103)
+     or aren't supported: then `--cpu` (acting already runs on the CPU). CUDA graphs (Actor,
+     `--actor-device cuda` only) and bf16 autocast need checking under ROCm.
+  3. *Scripts:* `tools/*.ps1` (autopilot, bench, training-gd, restore-probe) need bash versions;
+     `tools/smoke.sh`/`experiment.sh` are bash already. Windows-only bits in Python: psutil
+     priority classes (guarded by `os.name`), `Process.cpp` (in-game trainer launcher: start the
+     trainer from a shell instead), MiKTeX path for the PDF (use texlive).
+  4. *Then:* resume harvest (with `--harvest-max-tier harder`), sight-reader watcher, legit-shared,
+     and a held-out exam every ~100 new levels.
+
+- **Was running (Dec 12, until the stop; long unattended training on this PC):** the 4-GD harvest again
+  (same command as below plus `--gpu-share 0.25`; CPU actors and `--harvest-extend-pct 80` are
+  defaults now) + `sightread --watch`, and next to it `archbench --score-clean` (transformer) then
+  `archbench --clean --score-clean` (whole lineup), log `runs/archbench.log`. Check with
+  `python -m gdzero progress` and `python -m gdzero archbench --list`.
+- **Running (Dec 12 ~18:10): shared-network legit run `runs/legit-shared`** (log
+  `runs/legit-shared.log`, port 27944, its own GD started by hand: single-instance autopilot doesn't
+  start a GD while others run). `--legit --clones 0 --snapshots 24 --no-fresh-net-per-level
+  --level-budget 0 --policy-first-look --gpu-share 0.5`, main levels 1-22 with the 21 campaign runs
+  as demos. **Why:** the generalist dies at 1.6-6.5% even on its *training* levels in GD (exam on
+  `levels/trainset.json`): offline cloning can't meet the error budget; only closed-loop training
+  (backplay + PPO) ever beat a level legitimately. Question: does ONE network trained closed-loop
+  level after level transfer? Measure = `FIRST LOOK` (journal `first_look`, campaign row
+  `first_look`): its greedy % on each new level *before* training there (Stereo Madness: 1.9%, =
+  generalist), and minutes per level vs the per-level legit run (9.8/11.2/20.1/21.3/19.3/9.1/12.4/
+  34.6/14.3). Also watch forgetting (exams of earlier levels later).
+- **Harvest near misses (Dec 12):** five insane-tier levels failed at 90-95% even with the doubled
+  time (ColorShine 94.8, BER ZER KER 92.8, Code 90.2 after 60 min; Vitality ii 95.6, GD12 91.1
+  earlier). New `--harvest-stall 10`: past `--harvest-extend-pct`, a level keeps going while its
+  frontier improved in the last 10 min, up to 4x the tier's time. Their frontiers are saved in
+  `runs/harvest-k/frontier/` for a revisit pass (failed rows aren't resampled yet).
+- **GPU capped for the user (Dec 12 ~19:50, "slowing down development"):** harvest `--gpu-share
+  0.1`, legit-shared `--gpu-share 0.25`, watcher `sightread --watch --duty 0.1` (started by hand;
+  autopilot `-Sightread` reuses it). GPU utilisation 100% -> 17%. Memory per process
+  (`GPU Process Memory(*)/Dedicated Usage` counters): GDs ~0.7 GB each, legit-shared 1.7, watcher
+  1.5, harvest trainers 0.3-0.5; Medal Encoder and NVIDIA Overlay report far more.
+- **Best-exam weights (`--exam-restore 3`, default on):** the actor is frozen during exams and
+  first looks (no weight swap mid-attempt), the best exam's weights are kept per level
+  (`<run>/best_exam_<level>.pt`, reloaded after a restart) and restored (fresh Adam, empty rollout)
+  after 3 exams in a row below half the best. Tested on a stub trainer; first real use: legit-shared.
+- **Harvest capped at "harder" (Dec 12 ~19:00, `--harvest-max-tier harder`).** Yield per tier
+  over the first rounds: easy 8/8 (~3 min each), normal 8/8 (~2.5), hard 6/8 (~6), harder 4/8
+  (~11), insane 0/8 (330 min spent), easy demon 0/1. The sight-reader can't play easy levels yet,
+  so levels per hour matter most; rounds now go easy..harder and wrap. Drop the cap once the
+  generalist passes easy levels, or for a demon-only shard. Current command adds
+  `--harvest-max-tier harder` to the harvest TrainerArgs.
+- **archbench stopped Dec 12 ~18:00** after transformer@clean, transformer+clean@clean and
+  transformer+fourier+clean@clean (33.4 mistakes/10s, F1 0.479, bal-acc 0.613): GPU contention
+  with 5 GDs, and the offline score proved a weak proxy (the generalist dies at 1.6-6.5% even on
+  its training levels). Not run yet: film, fourier+film, raster, mlp, the two `+history` archs
+  (`LINEUP`, `model.history_features`; acting code doesn't build history yet).
+  GPU note: nvidia-smi's "100%" under Windows isn't per process; use the `GPU Engine(*)/Utilization
+  Percentage` performance counters (Get-Counter). Dec 12 the user's Medal clip recorder used more
+  GPU (3D + video encode, likely recording the GDs) than any trainer. Heavy levels (BER ZER KER)
+  run at ~300-600 decisions/s with GD's own update at 97%: level cost, not contention.
+- **Long-term goal (not now, per the user): move to the laptop (EndeavourOS / Arch Linux).**
+  Notes from Dec 11 when it was first planned: saved state is `trainer/runs/` (2.2 GB, gitignored: copy it by hand):
+  harvest-0..3 (latest.pt, campaign.json with harvested/failed rows, demos/, frontier/), generalist/
+  generalist.pt (44,000 steps, retrained on the harvested levels), legit/ (main levels 1-9 beaten
+  legitimately, beaten_*.pt), campaign/ (time-input baseline), archbench/results.csv. Also
+  `trainer/levels/heldout.json` (the 20 held-out test levels) and `rated.json`. Nothing is committed.
+  Archbench finished transformer / raster / transformer+fourier (PDF table); still to run:
+  transformer+film, transformer+fourier+film, mlp. Resume the harvest with the same command
+  (campaign.json resumes each shard): `--harvest --clones 0 --snapshots 24 --gpu-share 0.25
+  --ladder-per-tier 2 --ladder-minutes 15,15,20,25,30,30,30,30,30,30 --ladder-shard k/4`.
+  **Linux port, untested:** the trainer is plain Python (CUDA or CPU torch). GD + Geode would run
+  under Proton/Wine; the mod is a Windows DLL (MSVC here; on Linux it needs Geode's cross-compile
+  setup) and talks to the trainer over TCP 127.0.0.1, which crosses the Wine boundary fine. The
+  mod's in-game trainer launcher (Process.cpp) starts a Windows process, so start the trainer from
+  a Linux shell instead. All `tools/*.ps1` scripts, the GD/Geode/MiKTeX paths in this file and
+  `C:\GDZero-GD` are Windows-specific and need Linux equivalents.
+
+- **Harvest (stopped Dec 11 ~21:30, was running since ~21:00)**: 4 training GDs + 4 trainers + `sightread --watch`:
+  `tools/autopilot.ps1 -Run harvest -Campaign ladder -Instances 4 -Port 27960 -Sightread -GD
+  C:\GDZero-GD -TrainerArgs "--harvest --clones 0 --snapshots 24 --ladder-per-tier 2
+  --ladder-minutes 15,15,20,25,30,30,30,30,30,30"`. Runs `runs/harvest-0..3` (ports 27960-63,
+  shards k/4), logs `runs/harvest-k.log`. `--harvest` (Ladder): an exact run is recorded as a demo
+  and the level is marked `harvested` (journal `harvested`), then the next tier; after extreme demon
+  a new round from easy; no cloning/exams. Every new level still gets the generalist's first-look
+  `SIGHT-READ %` (journal `sightread`): **that per-level number over time is the sight-reading
+  learning curve** (first values Dec 11 on easy levels: 14.5 / 2.4 / 3.3%). Held-out test set
+  `trainer/levels/heldout.json` (2 per tier, seed 20261211, never harvested). Known quirk: once a
+  shard has tried every level it re-records its last one (days away with ~760 levels). The user
+  wants real rated levels only (no level generator). Next: clean demos (drop presses that don't
+  matter), frame history in the model, archbench new archs, a held-out sight-read exam command.
+
+- **Paused (user, Dec 8 ~00:30): legit run**, levels 1-9 beaten legitimately, stopped at xStep (10). Resume with the same command and `-Level 10` (campaign.json and latest.pt resume it). Was: (`tools/autopilot.ps1 -Run legit -Level 1 -Port 27943 -GD C:\GDZero-GD
+  -TrainerArgs "--legit --clones 0 --snapshots 24"`), log `trainer/runs/legit.log`, campaign
+  main 1-22 with copied demos. Question it answers: can a no-time-input network, started from the
+  generalist, learn whole main levels by clone + backplay alone? Check with
+  `python -m gdzero report --run legit` (beaten levels, minutes, exams). If backplay stalls (the
+  take-over point stops moving back), next ideas: greedy-measured backplay success, demo replay
+  buffer in PPO, frame stacking (the network has no memory and no clock now).
+- **Snapshot search v2 built** (research log step 10): 3.5 min vs 6.1 base on Electrodynamix.
+  Next: bench on 15-17 (`tools/bench.ps1 -Name snapv2 -GD C:\GDZero-GD -TrainerArgs
+  "--snapshots 24"`), then make it the default if it holds; put numbers in the PDF.
+- **Installed mod is protocol v8** (Steam GD and C:\GDZero-GD). The user's `--run demons` trainer
+  (pid 63956, port 27941, started 17:27, v6 code, no GD attached) refuses a v8 mod: restart
+  trainer + GD together. Rerun `tools/training-gd.ps1` after every mod build.
 
 - **Running unattended (started ~00:16 Dec 7):** ladder autopilot, run `trainer/runs/ladder`
   (log `trainer/runs/ladder.log`, port 27941, `--clones 0`), plus `gdzero sightread --watch`

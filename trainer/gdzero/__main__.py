@@ -19,6 +19,11 @@ def main() -> None:
     sub.add_parser("verify", help="replay the saved exact runs and check they still win", add_help=False)
     sub.add_parser("sightread", help="train the sight-reading model on every exact run", add_help=False)
     sub.add_parser("levels", help="fetch rated online levels by difficulty (ladder list)", add_help=False)
+    sub.add_parser("archbench", help="standard sight-reading test for network architectures", add_help=False)
+    sub.add_parser("exam", help="held-out sight-reading exam: the generalist plays unseen levels once", add_help=False)
+    sub.add_parser("clean", help="drop demo presses that cannot have mattered (label cleaning)", add_help=False)
+    sub.add_parser("progress", help="progress bars for every running run and the archbench", add_help=False)
+    sub.add_parser("plot", help="charts: time to beat each level by difficulty (docs/figures)", add_help=False)
     sub.add_parser("report", help="campaign tables for docs/architecture.tex (from journal.jsonl)", add_help=False)
 
     if len(sys.argv) > 1 and sys.argv[1] == "fake":
@@ -31,6 +36,26 @@ def main() -> None:
     if len(sys.argv) > 1 and sys.argv[1] == "levels":
         from . import levels
         levels.main(sys.argv[2:])
+        return
+    if len(sys.argv) > 1 and sys.argv[1] == "archbench":
+        from . import archbench
+        archbench.main(sys.argv[2:])
+        return
+    if len(sys.argv) > 1 and sys.argv[1] == "exam":
+        from . import exam
+        exam.main(sys.argv[2:])
+        return
+    if len(sys.argv) > 1 and sys.argv[1] == "clean":
+        from . import clean
+        clean.main(sys.argv[2:])
+        return
+    if len(sys.argv) > 1 and sys.argv[1] == "progress":
+        from . import progress
+        progress.main(sys.argv[2:])
+        return
+    if len(sys.argv) > 1 and sys.argv[1] == "plot":
+        from . import plot
+        plot.main(sys.argv[2:])
         return
     if len(sys.argv) > 1 and sys.argv[1] == "report":
         from . import report

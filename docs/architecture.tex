@@ -4,7 +4,9 @@
 \usepackage{booktabs}
 \usepackage{array}
 \usepackage{tikz}
+\usepackage{graphicx}
 \usetikzlibrary{arrows.meta,positioning,fit,calc}
+\usepackage[numbers,sort&compress]{natbib}
 \usepackage{hyperref}
 \usepackage{enumitem}
 \setlist{itemsep=2pt,topsep=4pt}
@@ -100,7 +102,7 @@ collects as much reward as possible.
 \textbf{Learning by trial and error.} The agent plays, then looks back: actions that turned
 out \emph{better than the value predicted} (positive \emph{advantage}) are made more likely,
 worse ones less likely. That is the whole idea of \emph{policy-gradient} methods; PPO
-(Section~\ref{sec:ppo}) is the popular, stable version used here.
+\citep{schulman2017ppo} (Section~\ref{sec:ppo}) is the popular, stable version used here.
 
 \textbf{Why GD is hard for RL.} Three classic difficulties all show up at once:
 \begin{itemize}
@@ -348,7 +350,7 @@ run failed on the real game: GD's checkpoint restore is not bit-exact, so the st
 drifted at 2\%.
 
 \subsection{Frontier search: finding a real run from 0\%}
-The key trick, an instance of \emph{Go-Explore} (Ecoffet et al., 2021), made possible by
+The key trick, an instance of \emph{Go-Explore} \citep{ecoffet2021goexplore}, made possible by
 determinism. Keep the inputs of the furthest real attempt from 0\% (the \emph{frontier}).
 Every new attempt replays those inputs up to a random point 0.2--8\,s before where the
 frontier died, then lets the policy play. A farther attempt becomes the new frontier.
@@ -397,7 +399,8 @@ Having a run is not the same as the network being able to play it. Three tools:
 \begin{enumerate}
   \item \textbf{Behaviour cloning}: supervised learning on the run's (observation, input)
         pairs.
-  \item \textbf{Backplay} (Salimans \& Chen, 2018): replay the run up to a point $k$ and let
+  \item \textbf{Backplay} \citep{resnick2018backplay}; \citet{salimans2018montezuma} used the
+        same reverse curriculum on Montezuma's Revenge the same year: replay the run up to a point $k$ and let
         the policy finish; once it wins from $k$ in 4 of 8 attempts, move $k$ back by 1\,s.
         This trains the policy on its own state distribution, starting where it is easiest.
   \item \textbf{Exams}: every 25 attempts the policy plays from 0\% taking its most likely
@@ -409,7 +412,7 @@ Cloning stalled at 75--96\% of inputs matched, and a greedy run derails at the f
 input that matters. The cause: some moments look identical to the network but the run used
 different inputs there (e.g.\ presses in mid-air that do nothing, made by a random policy).
 Giving the network the time since the attempt started removes the ambiguity: in a
-deterministic run from 0\%, time alone identifies the moment. Fourier features let a small
+deterministic run from 0\%, time alone identifies the moment. Fourier features \citep{tancik2020fourier} let a small
 network separate decisions 1/60\,s apart. On a fake level the AI then passed its first exam
 after 50\,s; without time input it failed for the whole 150\,s test.
 
@@ -555,7 +558,7 @@ the exact runs of \emph{all} levels at once (\texttt{python -m gdzero sightread}
   \item \textbf{The ``button held'' feature is zeroed.} With it, cloning learns a shortcut:
         ``keep doing what I did a moment ago'' is right almost every decision, so accuracy looks
         great while the model learns nothing about obstacles. This is the \emph{copycat
-        problem} of imitation learning.
+        problem} of imitation learning \citep{wen2020copycat}.
   \item \textbf{Every level counts equally}: each training batch picks levels first, then
         moments within them, so long levels do not dominate.
 \end{itemize}
@@ -599,8 +602,8 @@ First looks in the game on the first ladder levels (Easy tier): 2.5\%, 5.7\%, 22
         second of observations and inputs) is the next architecture to try.
   \item \textbf{Imitation drifts.} A cloned model meets states the run never visited. The
         remedy is to let the search correct it: the model plays, dies, the search finds what
-        works there, the model trains on the correction, and so on (DAgger and expert
-        iteration, the idea behind AlphaZero).
+        works there, the model trains on the correction, and so on (DAgger \citep{ross2011dagger} and expert
+        iteration \citep{anthony2017exit}, the idea behind AlphaZero \citep{silver2018alphazero}).
 \end{itemize}
 The practical goal is not a perfect first attempt but a model that makes new levels
 \emph{cheap}: used as the explorer in frontier search, even a model that reads half a level
@@ -737,6 +740,67 @@ Every beaten level passed its \emph{first} exam right after cloning. Two observa
         fresh network (Section~\ref{sec:networks}) it takes 4--17\,s, still negligible next to search.
 \end{itemize}
 
+\subsection*{Is the AI getting faster? (progress charts)}\label{sec:faster}
+The real goal is not one more level but a \emph{trend}: the more levels the AI has beaten, the
+cheaper each new one should get, first for easy levels, then demons, then (one day) Cataclysm.
+To watch that trend, every finished level becomes one point: \textbf{how many minutes of
+training it took until the AI beat it from 0\% on its own}. The charts are made by
+\texttt{python -m gdzero plot} from the runs' \texttt{campaign.json} and
+\texttt{journal.jsonl}, so they redraw themselves as more levels are beaten.
+
+\begin{center}
+\includegraphics[width=0.92\linewidth]{figures/progress3d.pdf}
+\end{center}
+\textbf{How to read the 3D chart.} Each row going back is one difficulty tier (light blue =
+easy, dark blue = demons). Along a row, the points are that tier's levels in the order the AI
+met them (1st, 2nd, 3rd\dots), and the height is the time to beat it, on a log scale (each
+grid step multiplies the time, so 1\,min$\to$10\,min looks as big as 10\,min$\to$100\,min).
+\emph{If the AI is learning to learn, each row should slope downwards from left to right}, and
+the whole surface should sink over time. A hollow point is a level the AI did not beat (drawn
+at the time spent on it). The same data, flattened into one panel per tier:
+\begin{center}
+\includegraphics[width=0.92\linewidth]{figures/progress2d.pdf}
+\end{center}
+\textbf{What the charts say today (Dec 7): no trend yet, and none was expected.}
+\begin{itemize}
+  \item \textbf{Too few points.} No tier has more than 7 levels; the differences inside a row are
+        mostly ``this level is harder than that one''. A trend needs dozens of levels per tier:
+        that is what the 50-demon run below is for.
+  \item \textbf{Nothing carried over from level to level.} Each level starts from a fresh network
+        and is found by frontier search with random timings. Those don't get smarter with
+        experience, so there was no mechanism to make level 30 cheaper than level 3. The speed-ups
+        so far (Clubstep 94\,min, later demons 30\,min) came from engineering (determinism, faster
+        replays), not from the AI knowing more.
+  \item \textbf{Careful with mixing tiers.} Times across tiers can't be compared: the ladder's
+        first minutes-long levels after the 30-minute campaign demons look like ``faster'' only
+        because they are easy. This is why the 2D chart has one panel per tier and no overall
+        trend line.
+\end{itemize}
+
+\textbf{What should make the rows slope down: the sight-reader joins the search (Dec 7).}
+The sight-reading model (Section~\ref{sec:sight}) is the one part that \emph{does} grow with
+experience: it retrains on every exact run found so far. Until now it only got one greedy look
+at each new level. Now it is also a fourth explorer in frontier search
+(\texttt{--frontier-sight 0.25}): on a quarter of the search attempts, after the replayed prefix,
+the sight-reader plays, pressing with the probability it predicts. A model that reads a level
+even half right proposes far better timings than dice rolls, and it improves with every level
+beaten, which is exactly the ``learning to learn'' loop the charts are meant to detect. The
+report's search-method counts (\texttt{sight-reader} next to random timings, mutations and the
+policy) show whether it pulls its weight: its share of frontier records per attempt should
+rise as the ladder goes on.
+
+\textbf{The 50-demon run.} \texttt{--ladder-start easy-demon --ladder-per-tier 50} starts a new
+ladder at Easy Demon with a batch of 50 levels (60\,min of search each, up to 120\,min to beat;
+30 beaten moves it up to Medium Demon). That gives the easy-demon row of the 3D chart 50 points,
+enough to see whether demon number 40 costs less than demon number 4. For 100,
+\texttt{python -m gdzero levels --tiers easy-demon --pages 20 --max-page 150} fetches more easy
+demons into the level list (78 today).
+
+{\small Main levels 1--10 are not in the charts: they were beaten before training time was
+measured. Main-level tiers are GD's difficulty faces; the three official demons have no demon
+tier in game and use the common player rating (Clubstep and Theory of Everything 2 easy,
+Deadlocked medium). The Clubstep that GD loads here is a remix (Section~\ref{sec:determinism}).}
+
 \subsection*{Making search faster}\label{sec:speed}
 Since finding the run is the whole cost, search speed was profiled on real GD (Time Machine):
 \begin{center}
@@ -779,6 +843,137 @@ mutations 27, although mutations had the largest share of attempts. So the share
 per attempt as random timings. Both results are kept here: one small sample can mislead, and
 the journal now records which method found each improvement so such questions are settled
 with data.
+
+\subsection*{Where search time goes, and the plan to cut it (Dec 7)}\label{sec:speedplan}
+The mod logs a ``perf line'' every few seconds. Over 5{,}500 of them from Dec 6--7 (all with
+the search running), the medians are:
+\begin{center}
+\begin{tabular}{lr}
+\toprule
+measure (median over 5{,}513 perf lines) & value \\
+\midrule
+decisions simulated per second & 6{,}200 (10\%: 3{,}300, 90\%: 10{,}500) \\
+attempts per second & 2.0 \\
+share of decisions that \emph{replay a known prefix} & \textbf{99\%} \\
+share of time in GD's update outside the mod's own timers (``other'') & 81\% \\
+share of time waiting for the trainer & 7\% \\
+\bottomrule
+\end{tabular}
+\end{center}
+The 99\% is the key number. Each search attempt starts at 0\% and replays the frontier's inputs
+to the point where it branches off, and only the last few seconds are new. The search spends
+nearly all its time re-watching a film it has already seen. In order of expected gain:
+\begin{enumerate}
+  \item \textbf{Branch from a saved state instead of replaying (5--20$\times$ fewer simulated
+        decisions per attempt).} Save the game once at the branch point, then restore it for each
+        attempt. This is what Go-Explore does on Atari, where the emulator can restore any
+        state. Restoring costs about as much as a reset, so the gain is the prefix length over the
+        explored part: about 10$\times$ at mid-level, more near the end of long demons. The
+        risk is exactness: GD's practice checkpoints were not exact for stitching (2\% drift on
+        Stereo Madness). That was before the determinism fixes and before the clone work found
+        that a checkpoint plus \texttt{copyAttributes} copies the player exactly. Correctness
+        does not depend on it anyway: any run found from a restored state is only a
+        \emph{candidate}, replayed from 0\% before it counts (the clone path already does
+        this), so an inexact restore only wastes attempts.
+        \textbf{First step, built:} a restore probe (\texttt{tools/restore-probe.ps1}). It
+        replays every saved run, saves the state at $P\%$, restores it at the end, plays the
+        rest again and logs the first decision where the two playthroughs differ.
+  \item \textbf{Branch clones (already built, off since Dec 6).} One prefix replay feeds 16
+        explorer cubes instead of one. Clones can change the level for player 1 (toggle orbs,
+        triggers), but every clone or player-1 result is now a candidate checked by a replay.
+        On Clubstep this went 29.7\%$\to$41.3\% in about 2 minutes. It needs only a flag
+        (\texttt{--clones 16}), so it is the cheapest big experiment.
+  \item \textbf{Several GD instances, one level each (linear in the number of instances).} The PC
+        has 32 cores and each GD uses about one. \texttt{autopilot -Instances N} runs $N$ GDs and
+        trainers on separate slices of the ladder's level list (\texttt{--ladder-shard k/N}). This
+        does not speed up one level, but a 50-demon run finishes $N$ times sooner. Autopilot GDs
+        no longer write GD's save files, so they cannot overwrite the player's progress.
+  \item \textbf{A training copy of GD without the other mods (unknown, up to $\sim$2$\times$).}
+        81\% of the time is GD's update outside our timers, which includes every other mod's hooks
+        (Mega Hack hooks the update, post-update and visibility passes). \texttt{tools/training-gd.ps1}
+        builds a second GD folder (hard links to the game files, so no extra disk space) that
+        loads only GDZero.
+  \item \textbf{Smarter search where it stalls (up to $\sim$1.5$\times$).} 26--45\% of search time
+        is stalls of over a minute at a single spot. Go-Explore keeps an \emph{archive} of
+        different ways to reach each place (cells), not only the single farthest run. When the
+        farthest run's state at the cut point is a dead end (wrong height, wrong speed), a
+        different run to the same place can get through. Also: give mutations more of the
+        attempts while stuck (they are the best explorer per attempt on real GD).
+  \item \textbf{Transfer (the sight-reader as explorer, Section~\ref{sec:faster}).} The only idea
+        here that gets \emph{better} with every level beaten.
+\end{enumerate}
+These multiply: 3 instances $\times$ clones $\times$ state restore would turn a 30-minute demon
+into minutes. Each is measured with \texttt{tools/bench.ps1}: a fresh run on main levels
+15--17 (Electrodynamix, Hexagon Force, Blast Processing; 6--7 minutes each on Dec 6), timed until
+the exact run is found, with only the setting under test changed.
+
+\textbf{First results (Dec 7 evening).}
+\begin{center}
+\begin{tabular}{lrrr}
+\toprule
+minutes to the exact run & Electrodynamix & Hexagon Force & Blast Processing \\
+\midrule
+baseline & 6.1 & 7.5 & 8.0 \\
+training GD without the other mods & 4.2 & 9.3 & 3.9 \\
+16 branch clones & 4.3 & $>$40 & -- \\
+\bottomrule
+\end{tabular}
+\end{center}
+One run per cell, so these are hints, not proof: search luck varies a lot from run to run. The
+mod-free GD simulated about 10{,}000 decisions per second against about 8{,}000 and took 17
+minutes in total against 22. Clones helped on Electrodynamix but got stuck on Hexagon Force,
+where 23 of 60 clone runs did not replay the same on their own (clones change the level).
+\begin{itemize}
+  \item \textbf{Restoring a saved state is exact, almost everywhere.} The probe saved the game
+        halfway through each of 20 beaten levels, restored it after the run ended and played the
+        rest again: every position and speed matched on every decision, and all 20 still won.
+        The exception: a ship restored \emph{mid-flight} drifts at once, and one stretch of
+        Electrodynamix (about 34\%) never restores exactly. So snapshots are only taken while the
+        player stands on the ground, and every run found from a snapshot is replayed from 0\%
+        before it counts.
+  \item \textbf{Getting it working took two fixes.} The first version froze GD: each restore
+        left one of GD's green practice-checkpoint diamonds in the level, and when an old snapshot
+        was thrown away GD freed its diamond while still drawing it (a crash, hidden behind
+        Geode's crash window). The trainer also silently ignored every improvement found from a
+        snapshot (a bookkeeping flag only set for attempts that start at 0\%).
+  \item \textbf{Faster attempts, not yet faster search.} With snapshots the game made about
+        5--8 attempts per second instead of 2--3. But after 3 minutes the frontier was at 41\%
+        against 64\% for the baseline. Two reasons: few cut points qualify (on the ground, button
+        released), and eight attempts from the \emph{same} saved moment explore less than eight
+        attempts from eight different moments. The next version saves several snapshots spread
+        over the last seconds during one replay, and each attempt picks one at random.
+  \item \textbf{Version 2: many snapshots per replay.} That next version is built (protocol 8).
+        While the game replays the known run once, the mod keeps up to eight saved moments,
+        spread over the last few seconds before the cut, all on the ground. The following 24
+        attempts each start from one of them at random. On Electrodynamix the exact run was found
+        in \textbf{3.5 minutes} (baseline 6.1, mod-free GD 4.2), with about 1{,}500 restores and
+        no crash. Eleven of 63 runs found from a snapshot did not replay the same from 0\% and
+        were thrown away, so the frontier stays real. One run on one level: the next step is the
+        same three-level benchmark.
+\end{itemize}
+
+\subsection*{The model that counts: no clock, one network family}\label{sec:legit}
+Everything above makes \emph{search} faster. But search is not the goal: a search that finds a
+winning input list is a macro, not a player. From Dec 7 the project has a stricter rule for what
+counts as beating a level:
+\begin{itemize}
+  \item The network plays alone, greedily, from 0\% to 100\%, seeing only the player and the
+        objects around it. Search, snapshots, saved runs and backplay are \emph{teachers}: they
+        produce examples, never the result. Gluing pieces of runs together is not allowed.
+  \item \textbf{No time input.} The time features of Section~\ref{sec:time} let the network
+        memorise ``at second 37, press''. That is muscle memory for one level and useless on a
+        level it has never seen. Without it, the network has to react to what is on screen.
+  \item \textbf{One model, two networks.} A \emph{generalist} (the sight-reader of
+        Section~\ref{sec:sight}) learns from every level. For a hard level, a copy of it is
+        fine-tuned on that level (an \emph{adapter}). Both have the same shape and inputs, so
+        what the adapter learns can flow back into the generalist, and the generalist gives
+        every new level a head start.
+\end{itemize}
+In the trainer this is \texttt{--legit}: the sight-reader's transformer, no time input, the
+``button held'' input blanked (otherwise the network learns ``keep doing what I did''), and each
+level's network starts as a copy of the generalist. The first legit run replays the 21 saved
+main-level runs as teachers and asks whether clone + backplay alone can teach a clock-free
+network whole levels.
 
 \subsection*{Limitations}
 \begin{itemize}
@@ -878,15 +1073,242 @@ Each step below was a real failure on the real game, in the order it happened.
 \end{enumerate}
 
 %=====================================================================
+\section{A theory of the GD problem, and a network built for it}\label{sec:theory}
+Until now the networks were borrowed: a transformer from language models, an MLP from
+everywhere. This section asks the question the other way round: \emph{what does Geometry Dash
+itself demand from a network?} It writes the game down as a control problem, derives six
+properties from it, turns each property into an architectural requirement, and ends with a
+proposed model (GDZero-Net) and the first measurements of its parts.
+
+\subsection{Earlier work on Geometry Dash}
+Three projects trained neural agents on GD before this one, and each shaped how we think about
+it. \citet{li_gdcnn} trained convolutional Q-networks on screenshots in a Stanford course project.
+\citet{fontaine2024gd} studied, in a UCLouvain master's thesis, how variations of the game (its
+parameters, degrees of freedom and random disturbances) change how hard it is for deep
+Q-learning with a CNN to learn. \citet{tariolle2026dashvmc} built DashVMC, a world-model agent in
+the style of \citet{ha2018worldmodels}: a discrete perception model and a dynamics model learned
+from about two hours of recorded play, with a controller cloned from that play and then refined
+with PPO inside the frozen model, fast enough for live control at 60 frames per second. All three
+read pixels and learn per level; GDZero reads the game's objects through a mod and aims at one
+model for many levels. The theory below is ours; the building blocks it uses come from the cited
+papers.
+
+\subsection{The game as a control problem}
+Write $s_t$ for the full game state at decision $t$ and $a_t \in \{\text{release},
+\text{hold}\}$ for the input. The game is a \emph{deterministic} transition function
+\[
+  s_{t+1} = f(s_t, a_t), \qquad \text{one decision every } \Delta = 4 \text{ ticks} = \tfrac{1}{60}\,\text{s},
+\]
+with an absorbing \emph{death} state and a \emph{win} state at the end. The state splits into
+the player $p_t$ (height $y$, vertical speed $\dot y$, mode, gravity, size, speed, on ground) and
+the level $L$ (every object's hitbox and type, plus triggers that move or toggle objects). The
+horizontal position is not a choice: $x_t = x_0 + v\,t$ for the current speed $v$, so a level is
+in effect an obstacle course \emph{in time}. Winning means finding an input sequence
+$a_{0:T}$ whose trajectory never touches a hazard.
+
+Numbers from the 45 levels with saved exact runs (main levels, ladder and harvest): a median
+level is 80\,s, i.e.\ $T \approx 4{,}800$ decisions; the saved runs start a press 394 times
+(median). Those runs were found by random search, so many presses are noise: a first estimate
+put about 40\% in mid-air in cube-like modes, away from any orb, where a new press changes nothing.
+A rule checked against GD itself (section~\ref{sec:clean}) proves 29.5\% of them useless. That
+leaves roughly 280 press starts per level that \emph{could} matter.
+
+\subsection{Six properties of GD and what each demands}
+\begin{enumerate}
+  \item \textbf{Failure compounds (the error budget).} One wrong decision at a critical moment
+        ends the attempt. If a policy errs with probability $\varepsilon_i$ at critical
+        decision $i$, an attempt from 0\% succeeds with probability
+        \[
+          P(\text{win}) = \prod_{i=1}^{N} (1-\varepsilon_i) \;\approx\; e^{-N\bar\varepsilon}.
+        \]
+        With $N \approx 230$ critical decisions, a 50\% chance to win needs
+        $\bar\varepsilon \le \ln 2 / 230 \approx 0.3\%$. Behaviour cloning makes this worse:
+        a cloned policy's mistakes take it to states its teacher never visited, where it errs
+        more, so its total error grows with the square of the horizon \citep{ross2011dagger}.
+        This is why 98--99\% of inputs matched (Section~\ref{sec:legit}) still failed most exams,
+        and why the agent must train on its \emph{own} states (backplay, DAgger, RL), not only
+        on the teacher's. \emph{Requirement:} precision at the few moments that matter, and
+        training on the agent's own mistakes.
+  \item \textbf{Decisions are thresholds in position and time.} ``Jump when the spike's left
+        edge is 2.3 blocks away'' is a sharp step in the input space. Networks fed raw
+        coordinates learn smooth (low-frequency) functions first and sharp ones last, the
+        \emph{spectral bias} \citep{rahaman2019spectral}; mapping coordinates through sines and
+        cosines of many frequencies removes it \citep{tancik2020fourier,mildenhall2020nerf}.
+        Collisions also depend on hitbox \emph{edges}, not centres. \emph{Requirement:}
+        multi-scale (Fourier) encodings of hitbox edges and of the time until the player
+        reaches each object. The time-to-reach feature is GD's version of the time-to-contact
+        variable $\tau$ that people use to time braking and catching \citep{lee1976tau}: it
+        makes the input the same at every speed.
+  \item \textbf{The level is a set of objects with local patterns.} Their order means nothing,
+        so the input should be permutation invariant \citep{zaheer2017deepsets,lee2019settransformer};
+        attention over objects does this \citep{vaswani2017attention,jaegle2021perceiver}. But
+        what kills the player is usually the \emph{free space} between objects (a gap, a
+        tunnel), which a set model has to work out object pair by object pair. Drawn into a
+        grid around the player, the same gap looks the same wherever it is, and convolutions
+        \citep{mnih2015dqn} recognise it directly. \emph{Requirement:} a set model, a grid
+        model, or both.
+  \item \textbf{Every game mode is a different control law.} The same spike asks a cube to
+        jump, a ship to steer and a wave to switch direction. One network has to switch rules
+        on the mode. \emph{Requirement:} conditioning on the mode: feature-wise modulation
+        (FiLM) \citep{perez2018film} or separate experts per mode \citep{shazeer2017moe}.
+  \item \textbf{One frame doesn't show everything.} Moving objects need their velocity (two
+        frames at least), and triggers change the level without warning. A short memory of
+        recent frames \citep{hochreiter1997lstm,gu2023mamba} helps, but feeding the agent its
+        own past actions invites the copycat shortcut \citep{wen2020copycat}.
+        \emph{Requirement:} a history of observations, without the agent's own past inputs.
+  \item \textbf{Some difficulty is execution, some is information.} An obstacle that is
+        visible and only needs precise timing is \emph{execution difficulty}: a perfect
+        reader passes it on the first attempt. A fake path, an invisible block or a trigger
+        that only reveals itself at the last moment is \emph{information difficulty}: no
+        policy, however good, can know it before seeing it once. So the minimum number of
+        attempts to beat a level is about the number of such traps, and ``superhuman
+        sight-reading'' means: zero deaths from execution, one death per hidden trap.
+        \emph{Requirement:} memory \emph{across} attempts (where did I die, and what was
+        there), either in the weights (our per-level adapter) or in context, as in
+        algorithm distillation \citep{laskin2023ad}.
+\end{enumerate}
+Two smaller points. Inputs are quantised to 4 ticks (16.7\,ms); frame-perfect sections of hard
+demons may need tick-level timing, so a timing head that picks the tick within the decision
+(an action \emph{chunk} \citep{zhao2023act}, or an \emph{option}
+\citep{sutton1999options}) may become necessary. And GD's physics are close to symmetric
+under flipping gravity: mirroring a state vertically and toggling the upside-down flag gives
+another valid state, a free way to double the data (untested).
+
+\subsection{GDZero-Net: the proposed model}
+Putting the requirements together gives a model in four parts. Parts 1 and 2 are implemented and
+measured below; parts 3 and 4 are the plan.
+\begin{center}
+\begin{tikzpicture}[node distance=4mm and 6mm]
+  \node[box=orange!12] (r) {hitbox raster\\\small 7 channels, 15-unit cells\\\small CNN};
+  \node[box=orange!12,right=of r] (o) {object tokens\\\small Fourier edges + $\tau$\\\small transformer};
+  \node[box=orange!12,right=of o] (h) {history\\\small last 8 frames\\\small (planned)};
+  \node[box=blue!10,below=7mm of o,minimum width=80mm] (f) {fusion, FiLM-modulated by the game mode};
+  \node[box=green!10,below=7mm of f,xshift=-30mm] (pi) {policy\\\small hold?, tick offset};
+  \node[box=green!10,below=7mm of f] (v) {value};
+  \node[box=green!10,below=7mm of f,xshift=30mm] (m) {player dynamics\\\small imagined look-ahead\\\small (planned)};
+  \draw[arr] (r) -- (f); \draw[arr] (o) -- (f); \draw[arr] (h) -- (f);
+  \draw[arr] (f) -- (pi); \draw[arr] (f) -- (v); \draw[arr] (f) -- (m);
+\end{tikzpicture}
+\end{center}
+\begin{enumerate}
+  \item \textbf{Two views of the level} (properties 2 and 3). An egocentric \emph{hitbox raster}:
+        every object within 90 units behind and 720 ahead is drawn into a $48\times54$ grid of
+        15-unit cells, one channel per kind (solids, hazards, pads, orbs, gravity portals, mode
+        portals, other), with soft edges (a cell holds the fraction it is covered), so positions
+        keep sub-cell precision. A small CNN reads it. Next to it, the object tokens get their
+        hitbox edges and Fourier features of edges and time-to-reach before the transformer.
+  \item \textbf{Mode modulation} (property 4): the mode, gravity, size and speed flags produce a
+        scale and a shift for every object token (FiLM), initialised to ``no change''.
+  \item \textbf{History} (property 5): the last 8 frames of observations with a time-offset
+        embedding, no past inputs.
+  \item \textbf{Imagined look-ahead} (properties 1 and 6). A head that learns the player's own
+        physics, which are simple per mode, predicts where each input sequence of the next
+        $\sim$0.5\,s takes the player; the policy proposes, and a short search checks the
+        proposals against the hitboxes it can see, as MuZero plans with its learned model
+        \citep{schrittwieser2020muzero}. This stays within the rules of Section~\ref{sec:legit}:
+        the model imagines with what it has learned. Restoring GD's real state to try inputs
+        before choosing would not: it is allowed only as a teacher during training.
+\end{enumerate}
+
+\subsection{How architectures are compared}
+\texttt{python -m gdzero archbench} is the standard test. Every saved exact run is used with the
+sight-reader's inputs (no time input, ``held'' blanked). The levels are split into 5 fixed groups;
+each group is scored by a network trained only on the other four, so every number is a
+sight-reading number on levels the network never saw. All architectures get the same budget
+(2,000 steps of 512 states, AdamW, bf16). The main score is \emph{timing mistakes per 10 seconds}:
+press starts the run has and the network misses, plus press starts the network makes that the run
+doesn't have, each with $\pm2$ decisions of slack. Two caveats. It is a proxy: noise presses in
+the runs count as mistakes too, so even a perfect player scores above zero, and no network should
+be judged by the absolute number, only by comparison. And it is not the final test, which is the
+first attempt at a level in GD.
+
+\subsection{First results}\label{sec:archresults}
+The first comparison (Dec 11) was stopped after three of its six architectures, when the
+training moved to another computer. One seed each, so differences of a few percent are within
+noise.
+\begin{center}
+\begin{tabular}{lrrrrrr}
+\toprule
+architecture & levels & mistakes/10\,s $\downarrow$ & onset F1 $\uparrow$ & bal.\ acc.\ $\uparrow$ & params & ms/act \\
+\midrule
+transformer (current sight-reader) & 44 & 45.0 & 0.400 & 0.595 & 0.84M & 1.9 \\
+hitbox raster + CNN & 44 & 48.3 & 0.381 & 0.582 & 0.89M & 1.5 \\
+transformer + Fourier edges & 47 & 45.4 & 0.451 & 0.613 & 0.84M & 2.6 \\
+\bottomrule
+\end{tabular}
+\end{center}
+What it says so far:
+\begin{itemize}
+  \item \textbf{Fourier edges help timing:} onset F1 0.40 $\to$ 0.45 and balanced accuracy
+        0.595 $\to$ 0.613, the largest gains in the table. But that run had 3 more levels (the
+        harvest added them while the test ran), so part of the gain may be data. The mistake
+        rate didn't move (45.0 vs 45.4).
+  \item \textbf{The raster CNN is not better yet}, though it is the fastest to train (2.7 vs 6.6
+        minutes) and to run. With 15-unit cells and a small CNN it may lack resolution or depth;
+        a finer grid and a raster+transformer hybrid are the next variants.
+  \item \textbf{All mistake rates are high} (about 45 per 10\,s against about 60 press starts per
+        10\,s in the runs). With 44 levels of noisy labels no architecture can do much better,
+        which supports the plan: more levels (the harvest) and cleaned labels first, then
+        architecture differences will show.
+\end{itemize}
+Still to run: \texttt{transformer+film}, \texttt{transformer+fourier+film} and \texttt{mlp}, all
+on the same number of levels, with \texttt{--seeds 2} or more.
+
+\subsection{Cleaning the labels, with GD as the judge}\label{sec:clean}
+A press that cannot change anything is a label no observation explains: the network is asked to
+predict a coin flip. \texttt{python -m gdzero clean} (\texttt{clean.py}) removes such presses with
+a rule, and GD itself checks the rule: because the game is deterministic, deleting a truly
+useless press leaves the whole run unchanged, so the cleaned run must still win. A hold is
+deleted when, from one decision before it to two after it, the player is a cube or a ball, in
+the air, touching no orb, not in dual mode, and in plain free fall.
+
+The rule needed three tries, and each failure taught something about the game:
+\begin{enumerate}
+  \item \emph{Airborne, no orb} alone broke 44 of 49 runs. The observation is taken before a
+        decision's 4 ticks, so a cube that lands \emph{inside} a held decision jumps at once (a held
+        button jumps on landing) and is airborne again at the next observation. The landing is
+        invisible except in the velocity, which reverses.
+  \item Adding \emph{velocity monotone} (no reversal) broke 1 of 49: Destiny died at 92.9\%.
+        Bisecting the deleted holds in GD (delete half, replay, keep the half that breaks)
+        found a single 4-decision hold that fired a black (drop) orb: the velocity jumped from
+        $-0.06$ to $-1.0$, downwards, i.e.\ along gravity, so it was still monotone, and the orb
+        flag was never set because the contact fell between two observations.
+  \item Adding \emph{velocity changes by no more than gravity does} (and no teleport):
+        \textbf{all 48 checkable runs still win}.
+\end{enumerate}
+Result: 29.5\% of all press starts in the saved runs (22,077 $\to$ 15,558) are proven to do
+nothing; Stereo Madness's run goes from 971 to about 400 presses. Scored against the cleaned labels
+(``presses that can matter''), the current transformer makes 30.5 mistakes per 10\,s instead of
+45: a third of what looked like mistakes was the runs' own noise.
+
+\subsection{The real test: sight-reading levels nobody trained on}\label{sec:exam}
+\texttt{python -m gdzero exam} lets the generalist play each of 20 held-out rated levels
+(\texttt{levels/heldout.json}, two per tier from easy to extreme demon, never harvested) once,
+greedily, from 0\%, in GD, and appends the result to a log, so repeated exams draw the learning
+curve that matters. The first exam (generalist trained 44,000 steps on 27 levels):
+\textbf{mean 2.3\%, median 1.4\%}. The best was 16.9\% on an easy level; most attempts died in
+the first 1--3\%, i.e.\ at the first few obstacles.
+
+Why so early? The same network scores a balanced accuracy of 0.90 on the levels it trained on and
+about 0.6 on new ones: it has memorised levels rather than learned to play. On 12 harvested
+levels it never saw, it does press near the real presses (73\% of them), but it also presses on
+the ground where the run didn't (13\% of such moments), on half of those levels already in the
+first 4\% of the run. One wrong jump takes it into states no demonstration covers, where it is
+even less reliable: the compounding error of imitation learning that DAgger \citep{ross2011dagger}
+was designed for. Three remedies follow, in order of cost: more levels (the harvest), cleaner labels
+(above), and on-policy correction, where GD labels the states the network itself reaches
+(restore a snapshot there, search for a surviving input, train on it).
+
+%=====================================================================
 \section{Cutting-edge ideas, and whether they fit}
 Rated for the two goals: \textbf{G} = grind a known level, \textbf{S} = sightread / beat new
 and very hard levels (Cataclysm).
 
 \subsection{Decision Transformer and other sequence models}
-\emph{Decision Transformer} (Chen et al., 2021) recasts RL as sequence modelling: a GPT-style
+\emph{Decision Transformer} \citep{chen2021dt} recasts RL as sequence modelling: a GPT-style
 transformer reads (return-to-go, state, action) tokens and predicts the next action;
 asking for a high return at test time makes it imitate the best behaviour in its data.
-Related: Trajectory Transformer, Gato (one transformer, many tasks), Online DT.
+Related: Trajectory Transformer, Gato \citep{reed2022gato} (one transformer, many tasks), Online DT.
 
 \textbf{Fit for GD:} good for \textbf{S}, weak for \textbf{G}. A DT needs a large dataset of
 trajectories of mixed quality, which we generate in abundance (millions of decisions per day,
@@ -898,7 +1320,7 @@ cloning model exists (Section~\ref{sec:sight}). A history-aware model of this ki
 natural next step once the ladder has produced more levels.
 
 \subsection{Large language models as decision makers}
-LLM agents (ReAct, Voyager, SayCan, LLM planners for Minecraft) make high-level decisions in
+LLM agents (ReAct, Voyager \citep{wang2023voyager}, SayCan, LLM planners for Minecraft) make high-level decisions in
 text at a few decisions per second. GD needs 60 precise binary decisions per second with
 millisecond timing and no high-level ambiguity, so an LLM \emph{in the control loop} is the wrong
 tool (too slow by $\sim$1000$\times$, and nothing to reason about in language).
@@ -909,7 +1331,7 @@ reward or curriculum changes (this is roughly what is happening in this project 
 fine-tuning on a target level, which is how a sightreading model should be built.
 
 \subsection{World models (DreamerV3, MuZero/EfficientZero)}
-Learn a model of the game's dynamics and train the policy in imagination. Big wins when
+Learn a model \citep{ha2018worldmodels,hafner2023dreamerv3,schrittwieser2020muzero,ye2021efficientzero} of the game's dynamics and train the policy in imagination. Big wins when
 environment steps are expensive. Ours are cheap (thousands per second) and the real
 simulator is exact, so a learned model mostly adds error. \textbf{G:} no. \textbf{S:} a
 model that predicts ``will this input sequence kill me in the next second'' could act as a
@@ -925,8 +1347,8 @@ inhumanly hard levels such as Cataclysm, combined with a learned policy as the s
 (AlphaZero style). High priority for \textbf{S}.
 
 \subsection{Learning from demonstrations at scale}
-DQfD/R2D3 (keep expert demos in the replay buffer forever), VPT (Baker et al., 2022:
-pretrain on huge amounts of human play videos, labelled by an inverse-dynamics model). Human
+DQfD \citep{hester2018dqfd}/R2D3 (keep expert demos in the replay buffer forever), VPT \citep{baker2022vpt}:
+pretrain on huge amounts of human play videos, labelled by an inverse-dynamics model. Human
 GD replays and verified runs exist publicly for many levels. A model pretrained on many
 levels' verified runs is the most direct path to sightreading. High priority for \textbf{S}.
 
@@ -1126,19 +1548,6 @@ command (in \texttt{trainer/}) & what it does \\
   \item[Value $V(s)$.] The network's estimate of future reward from state $s$.
 \end{description}
 
-\section*{References}
-\small
-Chen et al., \emph{Decision Transformer: Reinforcement Learning via Sequence Modeling}, 2021.\\
-Ecoffet et al., \emph{First return, then explore} (Go-Explore), Nature 2021.\\
-Salimans \& Chen, \emph{Learning Montezuma's Revenge from a Single Demonstration}, 2018.\\
-Schulman et al., \emph{Proximal Policy Optimization Algorithms}, 2017.\\
-Tancik et al., \emph{Fourier Features Let Networks Learn High Frequency Functions}, 2020.\\
-Hafner et al., \emph{Mastering Diverse Domains through World Models} (DreamerV3), 2023.\\
-Schrittwieser et al., \emph{Mastering Atari, Go, Chess and Shogi by Planning} (MuZero), 2020.\\
-Baker et al., \emph{Video PreTraining (VPT)}, 2022. Hester et al., \emph{Deep Q-learning from Demonstrations}, 2018.\\
-Reed et al., \emph{A Generalist Agent} (Gato), 2022. Wang et al., \emph{Voyager}, 2023.\\
-Ross, Gordon \& Bagnell, \emph{A Reduction of Imitation Learning to No-Regret Online Learning} (DAgger), 2011.\\
-Anthony, Tian \& Barber, \emph{Thinking Fast and Slow with Deep Learning and Tree Search} (expert iteration), 2017.\\
-Silver et al., \emph{A general reinforcement learning algorithm that masters chess, shogi, and Go through self-play} (AlphaZero), 2018.\\
-Wen et al., \emph{Fighting Copycat Agents in Behavioral Cloning from Observation Histories}, 2020.
+\bibliographystyle{plainnat}
+\bibliography{references}
 \end{document}
