@@ -47,7 +47,7 @@ import torch.nn.functional as F
 
 from . import protocol as P
 from . import sightread
-from .model import build_model
+from .model import build_model, fast_bf16
 from .progress import bar
 
 LINEUP = {
@@ -93,7 +93,7 @@ def score_level(model, d: dict, labels: str = "actions", ds=None) -> dict:
     dev = next(model.parameters()).device
     preds = []
     for s in range(0, len(d["actions"]), 512):
-        with torch.autocast("cuda", dtype=torch.bfloat16, enabled=dev.type == "cuda"):
+        with torch.autocast("cuda", dtype=torch.bfloat16, enabled=dev.type == "cuda" and fast_bf16()):
             j = torch.arange(s, min(s + 512, len(d["actions"])))
             rows = ds.rows(d, j) if ds is not None else d["player"][j]
             logits, _ = model(rows.to(dev), d["objects"][s:s + 512].to(dev).float(),

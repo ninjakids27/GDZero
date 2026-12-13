@@ -41,6 +41,53 @@ Geometry Dash + GDZero mod  ──observation──▶  Python trainer (PyTorch,
    pip install -r requirements.txt
    ```
 
+## Linux (EndeavourOS / Arch, AMD GPU)
+
+GD runs under Steam's Proton; the mod is the same Windows `.geode` (build it on Windows, or set
+up Geode's clang-cl cross-compile). The trainer runs natively and the two talk over TCP
+127.0.0.1, which crosses the Wine boundary.
+
+1. Steam: GD with **Proton Experimental** and the launch options
+   `WINEDLLOVERRIDES="xinput1_4=n,b" %command%` (that override is what loads Geode).
+2. Copy `adam-ibrahim.gdzero.geode` and `geode.node-ids` (Geode index) into
+   `~/.local/share/Steam/steamapps/common/Geometry Dash/geode/mods/`.
+3. In the mod settings, set the trainer folder to `Z:\home\<you>\Projects\GDZero\trainer` and the
+   models folder to `...\trainer\runs` (Wine's `Z:` is `/`).
+4. Trainer (Python 3.14 + ROCm torch, ~6 GB download):
+
+   ```sh
+   python -m venv .venv
+   .venv/bin/pip install torch --index-url https://download.pytorch.org/whl/rocm7.2
+   .venv/bin/pip install numpy psutil matplotlib
+   ```
+
+   The RX 6700S (gfx1032) needs `HSA_OVERRIDE_GFX_VERSION=10.3.0`, and the 680M iGPU is hidden
+   with `HIP_VISIBLE_DEVICES=0`; `gdzero/__init__.py` sets both unless they're already set.
+
+**Pause-menu buttons (Practice/Normal/Watch):** they work through a small bridge. The mod's
+"python" setting points at `tools/linux/gdzero-bridge.bat`, which asks the user service
+`gdzero-bridge` (`python -m gdzero bridge`) to start the trainer natively on Linux; it stops
+when GD stops it or quits. Install or repair it with `tools/linux/install-bridge.sh` (with GD
+closed); logs: `journalctl --user -u gdzero-bridge`, trainer log `trainer/runs/<run>.log`.
+From a shell instead:
+
+```sh
+tools/autopilot.sh --run campaign --level 1          # trainer + GD (Proton), like autopilot.ps1
+tools/autopilot.sh --no-gd --run my-run --port 27940 # trainer only, for a GD you opened from Steam
+tools/autopilot.sh --gd-only --port 27990 --run x    # GD only (verify / exam)
+```
+
+`tools/env.sh` holds the paths (venv Python, Steam, Proton, Steam Linux Runtime).
+
+**Generalisation study** (unattended, ~1 day): `cd trainer && ../.venv/bin/python -m gdzero study`
+trains sight-readers (data scaling, architectures, DAgger corrections) and scores each on the
+20 held-out levels with `gdzero assist` (interventions per minute; 0 = sight-read). It starts
+its own GDs (ports 27980-81). Progress and ETA: `python -m gdzero progress --watch` or
+`python -m gdzero study --status`; evidence: `python -m gdzero study --report`
+(`runs/study/report.md`). **Desktop icons** (`tools/linux/study.sh install`): *GDZero Study: Start*,
+*Progress* (live bars + ETA; closing it stops nothing) and *STOP* (the kill switch: stops the study, its
+training/eval jobs and its GDs; also `tools/linux/study.sh stop` or `gdzero study --stop`). Start resumes.
+
 ## Training (in game)
 
 1. Open any level and pause.

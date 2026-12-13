@@ -3,6 +3,17 @@
 import argparse
 import sys
 
+if __name__ == "__main__" and len(sys.argv) > 1 and sys.argv[1] == "bridge":
+    # The always-on Linux bridge service: don't load torch for it (the imports below do).
+    from .bridge import main as _bridge_main
+    _bridge_main(sys.argv[2:])
+    sys.exit(0)
+if __name__ == "__main__" and len(sys.argv) > 1 and sys.argv[1] == "study":
+    # The study scheduler only starts other gdzero processes: no torch here either (fast --status).
+    from .study import main as _study_main
+    _study_main(sys.argv[2:])
+    sys.exit(0)
+
 from . import fake_game
 from .train import Trainer, add_args
 
@@ -21,9 +32,15 @@ def main() -> None:
     sub.add_parser("levels", help="fetch rated online levels by difficulty (ladder list)", add_help=False)
     sub.add_parser("archbench", help="standard sight-reading test for network architectures", add_help=False)
     sub.add_parser("exam", help="held-out sight-reading exam: the generalist plays unseen levels once", add_help=False)
+    sub.add_parser("assist", help="assisted runs: how often the sight-reader needs help per minute of level "
+                   "(held-out eval, or on-policy correction data with --collect)", add_help=False)
     sub.add_parser("clean", help="drop demo presses that cannot have mattered (label cleaning)", add_help=False)
     sub.add_parser("progress", help="progress bars for every running run and the archbench", add_help=False)
     sub.add_parser("plot", help="charts: time to beat each level by difficulty (docs/figures)", add_help=False)
+    sub.add_parser("study", help="the generalisation study: trains sight-readers, evaluates them on held-out "
+                   "levels, ETA in --status, evidence in --report", add_help=False)
+    sub.add_parser("bridge", help="Linux: lets GD's pause-menu buttons start the trainer (systemd service)",
+                   add_help=False)
     sub.add_parser("report", help="campaign tables for docs/architecture.tex (from journal.jsonl)", add_help=False)
 
     if len(sys.argv) > 1 and sys.argv[1] == "fake":
@@ -40,6 +57,10 @@ def main() -> None:
     if len(sys.argv) > 1 and sys.argv[1] == "archbench":
         from . import archbench
         archbench.main(sys.argv[2:])
+        return
+    if len(sys.argv) > 1 and sys.argv[1] == "assist":
+        from . import assist
+        assist.main(sys.argv[2:])
         return
     if len(sys.argv) > 1 and sys.argv[1] == "exam":
         from . import exam

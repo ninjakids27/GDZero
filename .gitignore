@@ -33,3 +33,6 @@ __pycache__/
 
 # Trainer output
 trainer/runs/
+
+# Python virtualenv (Linux)
+.venv/

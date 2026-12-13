@@ -10,8 +10,31 @@ from __future__ import annotations
 
 import torch
 import torch.nn as nn
+import torch.nn.functional as F
 
 from . import protocol as P
+
+
+_BF16: bool | None = None
+
+
+def fast_bf16() -> bool:
+    """bf16 autocast only where the GPU does bf16 matrix math natively. RDNA2 (the laptop's
+    RX 6700S, gfx10xx) emulates it: transformer training ran 1.9 steps/s in bf16 vs 6.0 in fp32
+    (Dec 12), so it trains in fp32 there."""
+    global _BF16
+    if _BF16 is None:
+        _BF16 = torch.cuda.is_available()
+        if _BF16 and torch.version.hip:
+            arch = torch.cuda.get_device_properties(0).gcnArchName
+            _BF16 = not arch.startswith(("gfx10", "gfx9"))  # gfx11+ (RDNA3) and gfx94x+ have it
+    return _BF16
+
+
+def amp_dtype() -> torch.dtype:
+    """Mixed-precision type for training on this GPU: bf16 where it is native, else fp16 (needs a
+    GradScaler). On the RX 6700S the transformer's step is memory-bound; fp16 halves the traffic."""
+    return torch.bfloat16 if fast_bf16() else torch.float16
 
 
 def build_model(config: dict) -> nn.Module:
@@ -86,6 +109,21 @@ class FourierEdges(nn.Module):
         return torch.cat([a.sin(), a.cos()], -1).flatten(-2)
 
 
+def encoder_layer(layer: nn.TransformerEncoderLayer, x: torch.Tensor, pad: torch.Tensor) -> torch.Tensor:
+    """nn.TransformerEncoderLayer's forward (norm_first, GELU, no dropout) written out, same weights.
+    On the RX 6700S (ROCm, gfx1030 kernels) PyTorch's attention path ran 2.6x slower than this plain
+    softmax(QK^T)V: a whole training step 385 -> see the research log. pad [B,N] True = ignore."""
+    B, N, D = x.shape
+    att_mod = layer.self_attn
+    H = att_mod.num_heads
+    h = layer.norm1(x)
+    q, k, v = F.linear(h, att_mod.in_proj_weight, att_mod.in_proj_bias).view(B, N, 3, H, D // H).permute(2, 0, 3, 1, 4)
+    att = (q @ k.transpose(-1, -2)) * (D // H) ** -0.5
+    att = att.masked_fill(pad[:, None, None, :], float("-inf")).softmax(-1)
+    x = x + att_mod.out_proj((att @ v).transpose(1, 2).reshape(B, N, D))
+    return x + layer.linear2(F.gelu(layer.linear1(layer.norm2(x))))
+
+
 class GDPolicy(nn.Module):
     def __init__(self, d_model: int = 128, layers: int = 3, heads: int = 4, hidden: int = 256,
                  player_dim: int = P.PLAYER_FEATURES, fourier: int = 0, film: bool = False):
@@ -133,7 +171,10 @@ class GDPolicy(nn.Module):
             g, b = self.film(player[:, MODE_SLICE]).chunk(2, -1)
             obj = obj * (1 + g[:, None]) + b[:, None]
         tokens = torch.cat([self.player_in(player)[:, None], obj], 1)
-        h = self.norm(self.encoder(tokens, src_key_padding_mask=mask))
+        h = tokens
+        for layer in self.encoder.layers:
+            h = encoder_layer(layer, h, mask)
+        h = self.norm(h)
         pooled, _ = self.pool(h[:, :1], h, h, key_padding_mask=mask, need_weights=False)
         x = self.trunk(torch.cat([h[:, 0], pooled[:, 0]], -1))
         return self.pi(x), self.v(x).squeeze(-1)

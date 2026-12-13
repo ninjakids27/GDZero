@@ -155,6 +155,12 @@ def snapshot(runs: Path) -> str:
         lines.append(f"{'all harvest':<14} {eta['levels_left']} levels left at {eta['rate'] * 60:.1f} levels/h "
                      f"-> done in ~{hm(left)} (at the current tiers' pace; demons are slower)")
     lines += archbench_lines(runs / "archbench.log")
+    if (runs / "study" / "state.json").exists():
+        from .study import status_text  # lazy: study imports this module
+        try:
+            lines += ["", status_text(runs, 2)]
+        except Exception as e:  # a half-written file must not kill the watch screen
+            lines.append(f"study: status unavailable ({e})")
     return "\n".join(lines)
 
 

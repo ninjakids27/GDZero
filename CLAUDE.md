@@ -1,6 +1,7 @@
 # GDZero
 
-Reinforcement-learning agent for Geometry Dash (GD 2.2091, Geode 6.1.0, Windows only).
+Reinforcement-learning agent for Geometry Dash (GD 2.2091, Geode 6.1.0; Windows, and since Dec 12
+the Linux laptop: GD under Proton, see README "Linux" and the status section).
 A Geode mod (C++, `src/`) exposes the game to a Python PPO trainer (`trainer/gdzero/`)
 running on the GPU (RTX 3080 Ti, CUDA PyTorch). Goal: beat levels from 0% in as few
 attempts as possible, and eventually sightread unseen levels.
@@ -529,6 +530,30 @@ Newest last. Fake-game numbers come from `tools/experiment.sh` (8 min, one level
 
 ## Status / start of next session (updated Dec 12, ~20:30)
 
+- **Study restarted Dec 13 ~11:48 with speedups (user: "running really slowly").** (1) `model.encoder_layer`:
+  the transformer's encoder layer written out (same weights, outputs equal to 1e-9): PyTorch's attention path on
+  the RX 6700S was 20 ms vs 8 ms for plain softmax(QK^T)V. (2) fp16 autocast + GradScaler where bf16 isn't native
+  (`model.amp_dtype`): every op is memory-bound (50k tokens x 128). Together 5.4 -> 7.6 steps/s, loss curve equal
+  (2k/4k steps: 0.5715/0.5479 fp32 vs 0.5730/0.5457). (3) 4 GD slots, opened only when a GD job is ready and closed
+  after 3 idle min (idle autopilot GDs loop deaths in Stereo Madness and slowed training 7.5 -> 6.0 steps/s).
+  (4) assist budget `--fix-attempts 150` (study.FIX_BUDGET), eval 8 / collect 10 min per level: 95% of 291 fixes
+  needed <= 106 attempts; stuck spots cost 10-20 min each. Old E0 rows (budget 400) in
+  `runs/assist/old-budget400/`; T-all and eval-E0 rerun. A restarted study takes over running jobs by pid
+  (kill -9 the scheduler to update its code without losing a training run). ETA ~18 h (Mon ~06:20).
+- **Stopped by the user Dec 12 23:30 (asked for a kill switch).** Kill switch: desktop/app-menu icons
+  *GDZero Study: Start / Progress / STOP* (`tools/linux/study.sh install|start|watch|stop`), `gdzero study --stop`
+  (study.pid; also cleans up jobs and GDs left by a crashed study). E0 had 4/20 held-out levels done.
+- **Was running on the laptop (Dec 12 22:58-23:30): `gdzero study` (plan gen1, `trainer/gdzero/study.py`)**, log
+  `runs/study/study.log`, job logs `runs/study/logs/`, state `runs/study/state.json`, 2 GDs on ports 27980-81
+  started via `tools/autopilot.sh --gd-only`. 29 jobs: E0 (old generalist), scaling T-n8/16/32/all, architectures
+  (A-*), DAgger corrections T-c1/T-c2 (`assist --collect` into `runs/study-c1|c2/corrections`), seed replicate
+  T-all-s1; models `runs/study-<job>/generalist.pt`; evals `runs/assist/study-eval-*.csv/.jsonl` (assist.py:
+  interventions/min on the 20 held-out levels, first 60 s). Training levels frozen in `runs/study/levels.json`
+  (62). First ETA ~22.7 h. Check: `python -m gdzero study --status` (or `progress --watch`); results:
+  `study --report` -> `runs/study/report.md`. Rerunning `gdzero study` resumes. Linux bridge for the pause-menu
+  buttons: `gdzero bridge` user service (`tools/linux/install-bridge.sh`). On RDNA2 training runs fp32
+  (`model.fast_bf16()`: bf16 was 3x slower). A second Proton GD needs the `run` verb (autopilot.sh does it).
+
 - **Overall goal (user, Dec 12): show that the model generalises across GD levels** (held-out exam
   `gdzero exam`, `FIRST LOOK` of the shared-network legit run, minutes per level falling). Train for
   days, not hours: **the project moves to the user's laptop, AMD GPU + EndeavourOS (Arch Linux).**
@@ -538,22 +563,26 @@ Newest last. Fake-game numbers come from `tools/experiment.sh` (8 min, one level
   `trainer/runs/` (3.2 GB) is gitignored: copy it by hand (at least generalist/, harvest-*/,
   legit-shared/, campaign/demos, exams/), plus the built mod `adam-ibrahim.gdzero.geode` from
   `<Steam GD>/geode/mods/`.
-- **Laptop port, to do (nothing tested on Linux yet):**
-  1. *GD + Geode:* GD under Steam Proton; install Geode with its Linux/Wine installer. The built
-     `.geode` is a Windows DLL and runs under Proton as is; rebuilding the mod on Linux needs
-     Geode's cross-compile setup (clang-cl + xwin) or a Windows machine. The mod talks TCP
-     127.0.0.1, which crosses the Wine boundary. Launch arguments (`--geode:gdzero-autopilot=true
-     --geode:gdzero-port=N ...`) go through Steam launch options or `proton run`; several GD
-     instances need separate Proton prefixes/copies (like `C:\GDZero-GD`).
-  2. *PyTorch on AMD:* install the ROCm build of torch (download.pytorch.org/whl/rocm...). ROCm
-     torch still calls the device "cuda", so the code paths stay; check `torch.cuda.is_available()`.
-     Laptop/integrated Radeon chips may need `HSA_OVERRIDE_GFX_VERSION` (e.g. 11.0.0 for gfx1103)
-     or aren't supported: then `--cpu` (acting already runs on the CPU). CUDA graphs (Actor,
-     `--actor-device cuda` only) and bf16 autocast need checking under ROCm.
-  3. *Scripts:* `tools/*.ps1` (autopilot, bench, training-gd, restore-probe) need bash versions;
-     `tools/smoke.sh`/`experiment.sh` are bash already. Windows-only bits in Python: psutil
-     priority classes (guarded by `os.name`), `Process.cpp` (in-game trainer launcher: start the
-     trainer from a shell instead), MiKTeX path for the PDF (use texlive).
+- **Laptop port: working (Dec 12 evening, EndeavourOS, RX 6700S 8 GB + 680M iGPU).**
+  1. *GD:* Steam, Proton Experimental, launch options `WINEDLLOVERRIDES="xinput1_4=n,b" %command%`,
+     prefix `~/.local/share/Steam/steamapps/compatdata/322170` (Wine `Z:` = `/`). Mods in
+     `<GD>/geode/mods`: the Windows-built `adam-ibrahim.gdzero.geode` (v8, from ~/GDZero-transfer)
+     + `geode.node-ids` 1.25.1. Mod settings (prefix `.../AppData/Local/GeometryDash/geode/mods/
+     adam-ibrahim.gdzero/settings.json`): trainer/models folder = `Z:\home\adam\Projects\GDZero\trainer[\runs]`.
+     Logs: `<GD>/geode/logs`. A system-Wine GD (`~/.wine`, Geode 5.7.1) isn't the setup: use Proton.
+  2. *Trainer:* `.venv` (Python 3.14, torch 2.14.1+rocm7.2). `gdzero/__init__.py` sets
+     `HSA_OVERRIDE_GFX_VERSION=10.3.0` (gfx1032 has no kernels; without it torch dumps core) and
+     `HIP_VISIBLE_DEVICES=0` (hide the iGPU). bf16 autocast and the HIP-graph actor work.
+  3. *Scripts:* `tools/env.sh` (paths, `$PY`), `tools/autopilot.sh` (port of autopilot.ps1, launches
+     GD via `SteamLinuxRuntime_4/_v2-entry-point ... proton waitforexitandrun`; `--no-gd`,
+     `--gd-only`). smoke.sh/experiment.sh use `$PY`. bench/training-gd/restore-probe .ps1 not ported.
+     The pause-menu Practice/Normal/Watch buttons can't start the trainer (Python inside Wine):
+     start it from a shell. Rebuilding the mod on Linux isn't set up (needs clang-cl + xwin).
+  4. *Checked:* smoke tests pass (GPU); `verify` levels 1-21 in GD under Proton: 26/26 saved runs win,
+     ToE dies at 49.2% as on Windows. **Level 14 here is the original Clubstep** (the Windows GD
+     had Cersia's Trap Remix), so the saved Clubstep run doesn't apply. Short campaign test
+     (`--snapshots 24 --clones 0`, time-input MLP): Stereo Madness beaten in 1.2 min, Back On Track
+     run found in 1.0 min, ~11,600 decisions/s, 655 snapshots / 895 restores, no crash.
   4. *Then:* resume harvest (with `--harvest-max-tier harder`), sight-reader watcher, legit-shared,
      and a held-out exam every ~100 new levels.
 

@@ -14,12 +14,13 @@ dir=${SMOKE_DIR:-/tmp/gdzero-smoke}
 rm -rf "$dir"; mkdir -p "$dir"
 # SMOKE_GENERALIST=<path to generalist.pt>: use it as the sight-reader (first look + explorer)
 if [ -n "${SMOKE_GENERALIST:-}" ]; then mkdir -p "$dir/generalist"; cp "$SMOKE_GENERALIST" "$dir/generalist/generalist.pt"; fi
+source "$(dirname "$0")/env.sh"
 cd "$(dirname "$0")/../trainer" || exit 1
 log="$dir/train.log"
-python -u -m gdzero train --run smoke --runs-dir "$dir" --port "$port" --no-practice \
+"$PY" -u -m gdzero train --run smoke --runs-dir "$dir" --port "$port" --no-practice \
     --rollout 512 --minibatch 256 --bc-pretrain-steps 200 --exam-every 5 "$@" > "$log" 2>&1 &
 tpid=$!
-python -m gdzero fake --port "$port" --frame-skip 4 --levels 1 --first-seed ${SEED:-300} --length ${LENGTH:-1500} \
+"$PY" -m gdzero fake --port "$port" --frame-skip 4 --levels 1 --first-seed ${SEED:-300} --length ${LENGTH:-1500} \
     --attempts-per-level 1000000 > "$dir/fake.log" 2>&1 &
 fpid=$!
 start=$SECONDS; result=FAIL
