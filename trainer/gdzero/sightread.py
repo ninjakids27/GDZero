@@ -57,10 +57,11 @@ def model_path(runs_dir: Path) -> Path:
 
 
 def find_demos(runs_dir: Path) -> dict[str, Path]:
-    """Newest demo per level name across every run (verified exact runs preferred), never a
-    reserved goal level (levels/reserved.json, e.g. Cataclysm: no model may train on it)."""
+    """Newest demo per level id across every run (verified exact runs preferred), never a reserved
+    goal level (levels/reserved.json, e.g. Cataclysm) or a held-out exam level: no model trains on them."""
     found: dict[str, tuple[int, float, Path]] = {}
-    reserved = heldout_ids(RESERVED)
+    # Held-out exam levels too: the transfer test makes demos of them (runs/transfer-*/demos).
+    reserved = heldout_ids(RESERVED) | heldout_ids(HELDOUT)
     for f in glob.glob(str(runs_dir / "*" / "demos" / "*.npz")):
         path = Path(f)
         if level_id_of(path.stem) in reserved:

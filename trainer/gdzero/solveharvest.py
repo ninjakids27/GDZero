@@ -55,11 +55,13 @@ def demo_ids(runs: Path) -> set[int]:
     return out
 
 
-def level_queue(runs: Path, tiers: list[str], table: Path) -> list[dict]:
+def level_queue(runs: Path, tiers: list[str], table: Path, level_file: str = "") -> list[dict]:
+    tried = {int(r["id"]) for r in csv.DictReader(open(table))} if table.exists() else set()
+    if level_file:  # exactly these levels (the transfer test's teacher demos: held-out levels allowed)
+        return [lv for lv in json.loads(Path(level_file).read_text())["levels"] if int(lv["id"]) not in tried]
     rated = json.loads((TRAINER / "levels" / "rated.json").read_text())["levels"]
     held = {int(lv["id"]) for lv in json.loads((TRAINER / "levels" / "heldout.json").read_text())["levels"]}
     held |= {int(lv["id"]) for lv in json.loads((TRAINER / "levels" / "reserved.json").read_text())["levels"]}
-    tried = {int(r["id"]) for r in csv.DictReader(open(table))} if table.exists() else set()
     skip = held | tried | demo_ids(runs)
     per = [[lv for lv in rated.get(t, []) if int(lv["id"]) not in skip and not lv.get("two_player")
             and not lv.get("auto")] for t in tiers]
@@ -97,7 +99,7 @@ class Harvest:
         self.folder.mkdir(parents=True, exist_ok=True)
         self.table = self.folder / "harvest.csv"
         self.solve_root = runs / "gdsolver" / a.run
-        self.todo = level_queue(runs, a.tiers.split(","), self.table)
+        self.todo = level_queue(runs, a.tiers.split(","), self.table, a.level_file)
         self.solved_q: queue.Queue = queue.Queue(maxsize=6)  # the solver runs ahead while a slow import replays
         self.stop = threading.Event()
         self.t0 = time.time()
@@ -271,6 +273,8 @@ def main(argv: list[str]) -> None:
     p.add_argument("--runs-dir", default=str(TRAINER / "runs"))
     p.add_argument("--run", default="solver-harvest")
     p.add_argument("--tiers", default=",".join(TIERS))
+    p.add_argument("--level-file", default="",
+                   help='JSON {"levels": [{"id", "name", "tier"}]}: solve exactly these (no held-out filter)')
     p.add_argument("--minutes", type=float, default=2.0,
                    help="export + solve time limit per level (Dec 13: solves over 1 min gave 8 demos of 33 levels)")
     p.add_argument("--rhythm", type=float, default=32.0, help="click-rhythm preference weight in the DP (0 = off)")

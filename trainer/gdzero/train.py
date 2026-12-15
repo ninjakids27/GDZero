@@ -669,9 +669,19 @@ class Trainer:
                     return float(mins)
         return self.args.level_skip
 
+    def _generalist_path(self) -> Path | None:
+        """--generalist: another model file, or "none" (random init, no sight-reader); default
+        runs/generalist/generalist.pt."""
+        g = (self.args.generalist or "").strip()
+        if g.lower() == "none":
+            return None
+        return Path(g) if g else sightread.model_path(Path(self.args.runs_dir))
+
     def _load_sight_model(self) -> bool:
         """(Re)loads the sight-reading model if its file changed. True if one is loaded."""
-        path = sightread.model_path(Path(self.args.runs_dir))
+        path = self._generalist_path()
+        if path is None:
+            return False
         try:
             mtime = path.stat().st_mtime_ns
         except OSError:
@@ -711,8 +721,10 @@ class Trainer:
         adapter starts as the sight-reader and is fine-tuned on this level), else random."""
         cfg = self.model.config
         net = build_model(cfg).to(self.device)
-        if self.args.legit:
-            path = sightread.model_path(Path(self.args.runs_dir))
+        if self.args.legit and self._generalist_path() is None:
+            print("[gdzero] --generalist none: random init", flush=True)
+        elif self.args.legit:
+            path = self._generalist_path()
             try:
                 data = torch.load(path, map_location=self.device, weights_only=False)
                 if build_model(data.get("config", {})).config == cfg:
@@ -1623,6 +1635,10 @@ def add_args(p: argparse.ArgumentParser, eval_mode: bool) -> None:
                    help="train the model that counts: sight-reader architecture, no time input, "
                         "held flag zeroed, each level starts from runs/generalist/generalist.pt "
                         "(CLAUDE.md: search only teaches; beaten = network alone 0-100%%)")
+    p.add_argument("--generalist", default="",
+                   help='the generalist model file (--legit start, sight-reader explorer, first looks); "none" = '
+                        "random init and no sight-reader (the transfer test's control arm); default "
+                        "runs/generalist/generalist.pt")
     p.add_argument("--fresh-net-per-level", action=argparse.BooleanOptionalAction, default=True,
                    help="campaign: start each new level from a fresh network (default on)")
     p.add_argument("--level-budget", type=float, default=20.0,
