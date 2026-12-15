@@ -45,6 +45,7 @@ def main() -> None:
     sub.add_parser("rescue", help="finish the solver harvest's late failures with frontier search", add_help=False)
     sub.add_parser("transfer", help="paired test: do new levels learn faster from the generalist than from scratch?",
                    add_help=False)
+    sub.add_parser("catalog", help="every rated level + the 10,000 most-liked unrated ones, labelled", add_help=False)
     sub.add_parser("bridge", help="Linux: lets GD's pause-menu buttons start the trainer (systemd service)",
                    add_help=False)
     sub.add_parser("report", help="campaign tables for docs/architecture.tex (from journal.jsonl)", add_help=False)
@@ -67,6 +68,10 @@ def main() -> None:
     if len(sys.argv) > 1 and sys.argv[1] == "solveharvest":
         from . import solveharvest
         solveharvest.main(sys.argv[2:])
+        return
+    if len(sys.argv) > 1 and sys.argv[1] == "catalog":
+        from . import catalog
+        catalog.main(sys.argv[2:])
         return
     if len(sys.argv) > 1 and sys.argv[1] == "transfer":
         from . import transfer

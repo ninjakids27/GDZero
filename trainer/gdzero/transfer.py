@@ -4,6 +4,8 @@
                                                    the main solver harvest must be stopped)
     python -m gdzero transfer run [--model PATH]   both arms side by side, then the report
     python -m gdzero transfer report               the paired comparison (also --status, --stop)
+    python -m gdzero transfer auto                 unattended: prepare once the solver harvest has finished,
+                                                   run once the model's training (tools/linux/retrain.sh) has
 
 Design (Dec 15, the user's idea made paired): the 10 easiest held-out levels (levels/heldout.json,
 easy..insane, never trained on by any model) are each learned twice by the legit setup (no time
@@ -231,7 +233,7 @@ def status(runs: Path, folder: Path) -> None:
 
 def main(argv: list[str]) -> None:
     p = argparse.ArgumentParser(prog="gdzero transfer", description=__doc__.split("\n")[0])
-    p.add_argument("cmd", nargs="?", default="report", choices=["prepare", "run", "report"])
+    p.add_argument("cmd", nargs="?", default="report", choices=["prepare", "run", "report", "auto"])
     p.add_argument("--runs-dir", default=str(TRAINER / "runs"))
     p.add_argument("--model", default="", help="arm A's generalist (default runs/gen273/generalist.pt)")
     p.add_argument("--minutes", type=float, default=30.0, help="ladder time per level (beaten within twice that)")
@@ -261,7 +263,20 @@ def main(argv: list[str]) -> None:
         report(runs, folder)
         return
     (folder / "transfer.pid").write_text(str(os.getpid()))
-    if a.cmd == "prepare":
+    if a.cmd == "auto":  # unattended: wait for the solver harvest to finish, prepare, wait for the model, run
+        model = a.model or str(runs / "gen273" / "generalist.pt")
+        say = lambda m: print(f"[transfer {time.strftime('%H:%M')}] {m}", flush=True)
+        say("waiting for the solver harvest to finish (it owns the solver GD)")
+        while "finished" not in ((runs / "solver-harvest" / "status.txt").read_text()
+                                 if (runs / "solver-harvest" / "status.txt").exists() else ""):
+            time.sleep(60)
+        prepare(runs, folder)
+        say("waiting for the generalist's training to finish")
+        log = runs / Path(model).parent.name / "train.log"
+        while "finished at" not in (log.read_text() if log.exists() else ""):
+            time.sleep(60)
+        run(runs, folder, model, a.minutes)
+    elif a.cmd == "prepare":
         prepare(runs, folder)
     else:
         run(runs, folder, a.model or str(runs / "gen273" / "generalist.pt"), a.minutes)
