@@ -1,6 +1,6 @@
 """Level catalogs from GD's own server, labelled with what the project has done with each level.
 
-    python -m gdzero catalog fetch        both lists (resumable; ~3 h at one request per 2 s per list)
+    python -m gdzero catalog fetch        both lists (resumable; one request at a time, ~4-5 h)
     python -m gdzero catalog label        (re)write the labels from the runs (fast, run any time)
     python -m gdzero catalog --status
 
@@ -25,7 +25,6 @@ import csv
 import glob
 import json
 import re
-import threading
 import time
 import urllib.parse
 import urllib.request
@@ -38,7 +37,8 @@ OUT = TRAINER / "levels" / "catalog"
 LENGTHS = ["tiny", "short", "medium", "long", "XL", "platformer"]
 DEMON = {3: "easy demon", 4: "medium demon", 0: "hard demon", 5: "insane demon", 6: "extreme demon"}
 DIFF = {0: "N/A", 10: "easy", 20: "normal", 30: "hard", 40: "harder", 50: "insane"}
-DELAY = 2.0  # seconds between requests per list (GD's server blocks clients that hammer it)
+DELAY = [2.5]  # seconds between requests; grows 50% on every 429 (Dec 15: two lists at 2 s each got
+               # "429 Too Many Requests"; the harvest downloads its levels from the same server)
 
 
 def parse(body: str) -> tuple[list[dict], int]:
@@ -86,7 +86,9 @@ def request(filters: dict, page: int, typ: str) -> tuple[list[dict], int]:
                 return [], 0
             return parse(body)
         except Exception as e:
-            print(f"  page {page}: {e}; retrying in {max(10, wait * 6)} s", flush=True)
+            if "429" in str(e):
+                DELAY[0] = min(30.0, DELAY[0] * 1.5)
+            print(f"  page {page}: {e}; retrying in {max(10, wait * 6)} s (delay now {DELAY[0]:.1f} s)", flush=True)
     raise RuntimeError(f"page {page}: server keeps failing")
 
 
@@ -128,7 +130,7 @@ class Pages:
                 pages[page] = row
                 if page % 50 == 0:
                     log(f"{self.name}: page {page + 1}/{n_pages or '?'}")
-                time.sleep(DELAY)
+                time.sleep(DELAY[0])
                 if not levels and page > 0:
                     break  # past the end
             else:
@@ -260,10 +262,7 @@ def main(argv: list[str]) -> None:
     if a.cmd == "label":
         relabel(log)
         return
-    # The two lists side by side (each at one request per DELAY), then the labels.
-    threads = [threading.Thread(target=fn, args=(log,)) for fn in (fetch_popular, fetch_rated)]
-    for t in threads:
-        t.start()
-    for t in threads:
-        t.join()
+    # One list after the other: one request at a time to GD's server.
+    fetch_popular(log)
+    fetch_rated(log)
     log("done")
