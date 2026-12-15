@@ -58,6 +58,7 @@ def demo_ids(runs: Path) -> set[int]:
 def level_queue(runs: Path, tiers: list[str], table: Path) -> list[dict]:
     rated = json.loads((TRAINER / "levels" / "rated.json").read_text())["levels"]
     held = {int(lv["id"]) for lv in json.loads((TRAINER / "levels" / "heldout.json").read_text())["levels"]}
+    held |= {int(lv["id"]) for lv in json.loads((TRAINER / "levels" / "reserved.json").read_text())["levels"]}
     tried = {int(r["id"]) for r in csv.DictReader(open(table))} if table.exists() else set()
     skip = held | tried | demo_ids(runs)
     per = [[lv for lv in rated.get(t, []) if int(lv["id"]) not in skip and not lv.get("two_player")
@@ -97,7 +98,7 @@ class Harvest:
         self.table = self.folder / "harvest.csv"
         self.solve_root = runs / "gdsolver" / a.run
         self.todo = level_queue(runs, a.tiers.split(","), self.table)
-        self.solved_q: queue.Queue = queue.Queue(maxsize=2)
+        self.solved_q: queue.Queue = queue.Queue(maxsize=6)  # the solver runs ahead while a slow import replays
         self.stop = threading.Event()
         self.t0 = time.time()
         self.done = self.demos = 0
@@ -213,7 +214,7 @@ class Harvest:
                             info["how"] = "level unavailable in our GD"
                             break
                         run, info = gdimport.import_level(game, lid, plan, rng, timing, self.a.max_attempts,
-                                                          lambda k, total, inf: None)
+                                                          lambda k, total, inf: None, stall=self.a.import_stall)
                         if run is not None:
                             demo = record(game, gdimport.NoModel(), run, gdimport.FS, rng, timing)
                             if demo is not None and demo.verified:
@@ -221,6 +222,10 @@ class Harvest:
                                 stats = rhythm_mod.stats(demo.actions, gdimport.DPS, rh)
                             else:
                                 run, info["how"] = None, info["how"] + " (recording replay didn't win)"
+                        elif len(info.get("partial", ())) > 0:
+                            # The real part of the plan, for `gdzero rescue` (frontier search from there).
+                            save_partial(self.folder / "partial" / f"{lid}.npz", info["partial"],
+                                         info["partial_frac"], lid, name, lv["tier"], s.level.key)
                         break
                     except (Disconnected, OSError, ConnectionError, TimeoutError) as e:
                         print(f"[solveharvest] GD connection lost ({e}); restarting our GD", flush=True)
@@ -250,15 +255,29 @@ class Harvest:
         self.status()
 
 
+def save_partial(path: Path, actions: np.ndarray, frac: float, lid: int, name: str, tier: str, key: str) -> None:
+    """A failed import's farthest real run (inputs up to its death, per 4-tick decision)."""
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_name(path.stem + ".tmp.npz")
+        np.savez(tmp, actions=np.asarray(actions, np.uint8), frac=frac, id=lid, name=name, tier=tier, key=key)
+        os.replace(tmp, path)
+    except OSError as e:
+        print(f"[solveharvest] could not save the partial run of {name}: {e}", flush=True)
+
+
 def main(argv: list[str]) -> None:
     p = argparse.ArgumentParser(prog="gdzero solveharvest", description=__doc__.split("\n")[0])
     p.add_argument("--runs-dir", default=str(TRAINER / "runs"))
     p.add_argument("--run", default="solver-harvest")
     p.add_argument("--tiers", default=",".join(TIERS))
-    p.add_argument("--minutes", type=float, default=10.0, help="export + solve time limit per level")
+    p.add_argument("--minutes", type=float, default=2.0,
+                   help="export + solve time limit per level (Dec 13: solves over 1 min gave 8 demos of 33 levels)")
     p.add_argument("--rhythm", type=float, default=32.0, help="click-rhythm preference weight in the DP (0 = off)")
     p.add_argument("--threads", type=int, default=6, help="DP threads")
     p.add_argument("--max-attempts", type=int, default=150, help="replays per level in our GD, repairs included")
+    p.add_argument("--import-stall", type=int, default=8,
+                   help="give up a plan after this many repair replays without getting farther (0 = off)")
     p.add_argument("--port", type=int, default=27990)
     p.add_argument("--status", action="store_true")
     p.add_argument("--stop", action="store_true")

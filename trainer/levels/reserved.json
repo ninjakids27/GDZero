@@ -1,0 +1,6 @@
+{
+ "why": "Goal levels: never trained on by any model (sightread.find_demos skips them; the solver harvest never queues them). Their demos may exist; they are only for testing.",
+ "levels": [
+  {"id": 3979721, "name": "Cataclysm", "tier": "extreme demon"}
+ ]
+}

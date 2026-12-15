@@ -530,6 +530,13 @@ Newest last. Fake-game numbers come from `tools/experiment.sh` (8 min, one level
 
 ## Status / start of next session (updated Dec 12, ~20:30)
 
+- **Dec 13 ~21:30 summary: `docs/report-2026-12-13-evening.md`** (software map, numbers, ranked future
+  optimisations). Study gen1 finished: no model sight-reads; at a fixed 20k steps more levels didn't help
+  (T-all 51.2 int/min vs T-n32 45.8, E0 36.9 with 52k steps): scale steps with data next. Rescue
+  (`gdzero rescue`, `rescue.py`, port 27991, started by `harvest.sh start`): failed imports save their real
+  part (`<harvest>/partial/<id>.npz`), it becomes the trainer's frontier (`--no-practice` is required: the
+  frontier only loads in normal mode); 15/17 late failures rescued in 0.1-3.5 min. Harvest settings now:
+  solve cap 2 min, import stall 8, solver queue 6 (~45 demos/h). 216 training levels.
 - **Solver harvest (Dec 13 evening, running unattended, ETA Mon ~04:50).** `gdzero solveharvest` (`solveharvest.py`,
   icons via `tools/linux/harvest.sh install`; `--status`, `--stop`): our gdsolver fork (`~/GDSolver/fork`, patch in
   `tools/linux/gdsolver-fork.patch`, build with `gdsolver-gd.sh build-fork`: `--gridpressphase 0` puts presses on our

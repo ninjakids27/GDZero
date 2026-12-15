@@ -57,10 +57,14 @@ def model_path(runs_dir: Path) -> Path:
 
 
 def find_demos(runs_dir: Path) -> dict[str, Path]:
-    """Newest demo per level name across every run (verified exact runs preferred)."""
+    """Newest demo per level name across every run (verified exact runs preferred), never a
+    reserved goal level (levels/reserved.json, e.g. Cataclysm: no model may train on it)."""
     found: dict[str, tuple[int, float, Path]] = {}
+    reserved = heldout_ids(RESERVED)
     for f in glob.glob(str(runs_dir / "*" / "demos" / "*.npz")):
         path = Path(f)
+        if level_id_of(path.stem) in reserved:
+            continue
         try:
             with np.load(path) as d:
                 verified = int(bool(d["verified"])) if "verified" in d else 0
@@ -68,11 +72,16 @@ def find_demos(runs_dir: Path) -> dict[str, Path]:
                     continue
         except Exception:
             continue
-        key = path.stem
-        cand = (verified, path.stat().st_mtime, path)
-        if key not in found or cand[:2] > found[key][:2]:
+        # One demo per level *id* (the same level can be saved under two names, e.g. 2_2 and
+        # Back_On_Track_2: it would count as two levels and get double weight). Prefer verified,
+        # then a named file (keys stay stable for frozen level lists), then the newest.
+        lid = level_id_of(path.stem)
+        key = str(lid) if lid is not None else path.stem
+        named = int(not path.stem.split("_", 1)[0].isdigit())
+        cand = (verified, named, path.stat().st_mtime, path)
+        if key not in found or cand[:3] > found[key][:3]:
             found[key] = cand
-    return {k: v[2] for k, v in sorted(found.items())}
+    return {v[3].stem: v[3] for _, v in sorted(found.items(), key=lambda kv: kv[1][3].stem)}
 
 
 def find_corrections(runs_dir: Path, runs: list[str] | None = None) -> dict[str, list[Path]]:
@@ -249,6 +258,7 @@ def curve(ds: DemoSet, sizes: list[int], steps: int, batch: int, holdout: int, d
 
 
 HELDOUT = Path(__file__).resolve().parents[1] / "levels" / "heldout.json"
+RESERVED = Path(__file__).resolve().parents[1] / "levels" / "reserved.json"
 
 
 def heldout_ids(path: Path = HELDOUT) -> set[int]:

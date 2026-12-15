@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # The solver harvest (gdzero solveharvest: native DP solve -> verified demos), from a desktop icon or a shell:
 #   tools/linux/harvest.sh start    start (or resume) it in the background, then show progress
-#   tools/linux/harvest.sh stop     KILL SWITCH: stops it, the solver GD, the DP and its own GD
+#   tools/linux/harvest.sh stop     KILL SWITCH: stops it, the solver GD, the DP, its own GD and the rescue
+# start also starts the rescue (gdzero rescue: frontier search finishes late import failures, own GD).
 #   tools/linux/harvest.sh watch    live progress + ETA (closing the window doesn't stop anything)
 #   tools/linux/harvest.sh status   one printout
 #   tools/linux/harvest.sh install  put Start / Progress / STOP icons on the desktop and in the app menu
@@ -12,6 +13,14 @@ cd "$GDZERO_TRAINER" || exit 1
 DIR="$GDZERO_TRAINER/runs/solver-harvest"
 notify() { command -v notify-send >/dev/null && notify-send -a GDZero "GDZero harvest" "$1"; echo "$1"; }
 running() { [ -f "$DIR/harvest.pid" ] && kill -0 "$(cat "$DIR/harvest.pid")" 2>/dev/null; }
+RDIR="$GDZERO_TRAINER/runs/solver-rescue"
+rescuing() { [ -f "$RDIR/harvest.pid" ] && kill -0 "$(cat "$RDIR/harvest.pid")" 2>/dev/null; }
+start_rescue() {
+    rescuing && return
+    mkdir -p "$RDIR"
+    [ -f "$RDIR/rescue.log" ] && cat "$RDIR/rescue.log" >> "$RDIR/rescue.old.log"
+    setsid nohup "$PY" -u -m gdzero rescue > "$RDIR/rescue.log" 2>&1 < /dev/null &
+}
 
 case "${1:-watch}" in
 start)
@@ -25,9 +34,11 @@ start)
         if running; then notify "Harvest started: it opens the solver GD and one GD of ours, minimized. STOP icon ends it."
         else notify "The harvest didn't start: see $DIR/harvest.log"; tail -5 "$DIR/harvest.log"; exit 1; fi
     fi
+    start_rescue
     ;;
 stop)
     "$PY" -m gdzero solveharvest --stop 2>&1 | grep -v RuntimeWarning
+    "$PY" -m gdzero rescue --stop 2>&1 | grep -v RuntimeWarning
     notify "Harvest stopped. Start again to resume where it left off."
     ;;
 watch)
@@ -35,6 +46,7 @@ watch)
     ;;
 status)
     "$PY" -m gdzero solveharvest --status 2>&1 | grep -v RuntimeWarning
+    "$PY" -m gdzero rescue --status 2>&1 | grep -v RuntimeWarning
     tail -5 "$DIR/harvest.log" 2>/dev/null
     ;;
 install)

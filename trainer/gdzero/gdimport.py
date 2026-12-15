@@ -75,7 +75,11 @@ def replay(game: Game, run: np.ndarray, rng, timing) -> tuple[bool, int]:
     return bool(res.won), res.tick // FS
 
 
-def import_level(game: Game, lid: int, plan: Path, rng, timing, max_attempts: int, show) -> tuple[np.ndarray | None, dict]:
+def import_level(game: Game, lid: int, plan: Path, rng, timing, max_attempts: int, show,
+                 stall: int = 0) -> tuple[np.ndarray | None, dict]:
+    """Replay the plan in GD at each 4-tick phase, then repair the farthest one where it dies.
+    stall > 0: give up after that many repair replays without the death point moving
+    (most failed imports are a physics mismatch that no small repair fixes)."""
     b = plan_buttons(plan)
     cands = candidates(b)
     info = dict(how="", attempts=0, repairs=0)
@@ -93,8 +97,10 @@ def import_level(game: Game, lid: int, plan: Path, rng, timing, max_attempts: in
     # Repair the farthest candidate where it dies.
     run, k = best.copy(), best_k
     tried: set = set()
-    stuck_at, stuck_tries = k, 0
+    stuck_at, stuck_tries, last_gain = k, 0, info["attempts"]
     while info["attempts"] < max_attempts:
+        if stall and info["attempts"] - last_gain >= stall:
+            break
         show(k, len(run), info)
         lo = max(1, k - int(1.0 * DPS))
         moves: list[np.ndarray] = []
@@ -122,6 +128,7 @@ def import_level(game: Game, lid: int, plan: Path, rng, timing, max_attempts: in
             if k2 >= k + MARGIN_S * DPS:
                 run, k = m, k2
                 info["repairs"] += 1
+                last_gain = info["attempts"]
                 progressed = True
                 break
         if not progressed:
@@ -131,6 +138,8 @@ def import_level(game: Game, lid: int, plan: Path, rng, timing, max_attempts: in
         elif k > stuck_at:
             stuck_at, stuck_tries = k, 0
     info["how"] = f"{best_name}: failed at {100 * k / max(1, len(run)):.0f}% of the plan"
+    info["partial"] = run[:k].copy()  # the real part: inputs up to the decision it died at
+    info["partial_frac"] = k / max(1, len(run))
     return None, info
 
 
