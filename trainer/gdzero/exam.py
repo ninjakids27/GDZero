@@ -58,9 +58,10 @@ def main(argv=None) -> None:
     ap.add_argument("--port", type=int, default=27970)
     ap.add_argument("--attempts", type=int, default=1, help="greedy attempts per level (GD is deterministic: 1)")
     ap.add_argument("--list", action="store_true")
+    ap.add_argument("--out", default="", help="results CSV (default: <runs>/exams/<levels stem>.csv)")
     a = ap.parse_args(argv)
     runs = Path(a.runs_dir)
-    out = runs / "exams" / (Path(a.levels).stem + ".csv")  # heldout.csv for the real exam
+    out = Path(a.out) if a.out else runs / "exams" / (Path(a.levels).stem + ".csv")  # heldout.csv for the real exam
     if a.list:
         show(out)
         return
@@ -126,7 +127,7 @@ def main(argv=None) -> None:
         if new:
             w.writerow(["exam", "model", "steps", "levels_trained", "id", "name", "tier", "pct"])
         for r in results:
-            w.writerow([exam_id, path.name, steps, n_levels, r["id"], r["name"], r["tier"], r["pct"]])
+            w.writerow([exam_id, f"{path.parent.name}/{path.name}", steps, n_levels, r["id"], r["name"], r["tier"], r["pct"]])
     show(out)
 
 
