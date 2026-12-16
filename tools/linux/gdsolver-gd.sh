@@ -8,6 +8,9 @@
 #   tools/linux/gdsolver-gd.sh pids                            the solver GD's processes
 #   tools/linux/gdsolver-gd.sh build-fork                      build our fork of the DP (leveldp) natively
 #
+# The solver GD opens and closes once per level, so it runs on an invisible X display (Xvfb :$SOLVER_DISPLAY,
+# default 99, started on first use and left running); SOLVER_VISIBLE=1 shows it on the desktop instead.
+#
 # Paths: SOLVER_GD (default ~/GDSolver/GD) and SOLVER_PREFIX (default ~/GDSolver/prefix).
 set -eu
 source "$(dirname "$(readlink -f "$0")")/../env.sh"
@@ -36,8 +39,17 @@ run)
     for f in "$SOLVER_GD/GeometryDash.exe" "$PROTON_DIR/proton" "$SLR_DIR/_v2-entry-point"; do
         [ -e "$f" ] || { echo "missing: $f (run setup first?)" >&2; exit 1; }
     done
+    disp_env=()
+    if [ "${SOLVER_VISIBLE:-0}" != 1 ] && command -v Xvfb > /dev/null; then
+        d=${SOLVER_DISPLAY:-99}
+        if [ ! -S "/tmp/.X11-unix/X$d" ]; then
+            setsid Xvfb ":$d" -screen 0 1280x720x24 -nolisten tcp > /dev/null 2>&1 < /dev/null &
+            for _ in $(seq 50); do [ -S "/tmp/.X11-unix/X$d" ] && break; sleep 0.1; done
+        fi
+        disp_env=(-u WAYLAND_DISPLAY DISPLAY=":$d")
+    fi
     # Its own prefix has its own wineserver, so the usual verb is right (no waiting on the study's GDs).
-    (cd "$SOLVER_GD" && env STEAM_COMPAT_CLIENT_INSTALL_PATH="$STEAM_ROOT" \
+    (cd "$SOLVER_GD" && env "${disp_env[@]}" STEAM_COMPAT_CLIENT_INSTALL_PATH="$STEAM_ROOT" \
         STEAM_COMPAT_DATA_PATH="$SOLVER_PREFIX" SteamAppId=322170 SteamGameId=322170 \
         WINEDLLOVERRIDES="xinput1_4=n,b" \
         setsid nice -n 10 "$SLR_DIR/_v2-entry-point" --verb=waitforexitandrun -- \
