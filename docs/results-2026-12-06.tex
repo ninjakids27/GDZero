@@ -1,0 +1,149 @@
+\documentclass[11pt]{article}
+\usepackage[margin=2.2cm]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{longtable}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\usepackage[hidelinks]{hyperref}
+\usepackage{newunicodechar}
+\newunicodechar{→}{\ensuremath{\rightarrow}}
+\newunicodechar{←}{\ensuremath{\leftarrow}}
+\newunicodechar{≥}{\ensuremath{\geq}}
+\newunicodechar{≤}{\ensuremath{\leq}}
+\newunicodechar{×}{\ensuremath{\times}}
+\newunicodechar{±}{\ensuremath{\pm}}
+\newunicodechar{≈}{\ensuremath{\approx}}
+\newunicodechar{−}{\ensuremath{-}}
+\newunicodechar{µ}{\ensuremath{\mu}}
+\newunicodechar{…}{\ldots}
+\newunicodechar{ᵀ}{\ensuremath{^{T}}}
+\newunicodechar{√}{\ensuremath{\surd}}
+\newunicodechar{✓}{\ensuremath{\checkmark}}
+\usepackage{amssymb}
+\setlist{noitemsep,topsep=3pt}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{5pt}
+\renewcommand{\arraystretch}{1.15}
+\title{Campaign results, Dec 6 (levels 17-22) and proposals}
+\author{GDZero}
+\date{\today}
+\begin{document}
+\maketitle
+
+Source: \texttt{trainer/\allowbreak{}runs/\allowbreak{}campaign/\allowbreak{}journal.\allowbreak{}jsonl} (1,064 events) and \texttt{campaign.\allowbreak{}log}, via \texttt{python -{}\allowbreak{}m gdzero report}. Times are measured training minutes on each level.
+
+\section{Results}
+\begin{center}\small
+\begin{tabularx}{\linewidth}{llXllll}
+\toprule
+\textbf{\#} & \textbf{level} & \textbf{full run found} & \textbf{beaten from 0\%} & \textbf{attempts} & \textbf{winning attempt by} & \textbf{inputs} \\
+\midrule
+17 & Blast Processing & 7.1 min & 7.3 min & 1,425 & timing change & 5,908 \\
+18 & Theory of Everything 2 & 30.5 min & 30.8 min & 4,918 & policy & 5,287 \\
+19 & Geometrical Dominator & 14.9 min & 15.1 min & 2,238 & random timings & 5,685 \\
+20 & Deadlocked & 28.8 min & 29.2 min & 3,655 & policy & 5,915 \\
+21 & Fingerdash & 26.8 min & 27.1 min & 2,571 & timing change & 5,054 \\
+22 & Dash & not found (stopped at 15.9\%) &  & 4,965 &  &  \\
+\bottomrule
+\end{tabularx}
+\end{center}
+\textbf{21/22 main levels beaten from 0\% by the AI}, all in one unattended evening for 15-21.
+
+\subsection*{1. Learning is solved; search is the whole cost}
+On every level, once a full run existed the AI beat the level in \textbf{10-20 seconds}: cloning took 2-8 s and matched 100\% of the inputs, and the first exam passed (5/5). Over 99\% of the time went into finding the run.
+
+\subsection*{2. Search time goes into a few hard spots}
+Most of each level is cleared fast. The time goes into a handful of spots where the frontier sits still:
+
+\begin{center}\small
+\begin{tabularx}{\linewidth}{lllX}
+\toprule
+\textbf{level} & \textbf{total} & \textbf{time in stalls over 1 min} & \textbf{worst stall} \\
+\midrule
+ToE 2 & 30.5 min & 11.5 min (38\%) & 4.3 min at 56.8\% \\
+Deadlocked & 28.8 min & 12.9 min (45\%) & 4.4 min at 77.7\% (73-79\% took \textasciitilde{}17 min) \\
+Fingerdash & 26.8 min & 9.8 min (37\%) & 6.5 min at 80.8\% \\
+Geometrical Dominator & 14.9 min & 3.9 min (26\%) & 2.5 min at 52.1\% \\
+\bottomrule
+\end{tabularx}
+\end{center}
+\subsection*{3. Which search method works (real GD, levels 17-21)}
+\begin{center}\small
+\begin{longtable}{llll}
+\toprule
+\textbf{method} & \textbf{attempts} & \textbf{frontier improvements} & \textbf{per attempt} \\
+\midrule
+timing change (mutation) & 2,075 (15\%) & 179 & \textbf{8.6\%} \\
+rewind + random timings & \textasciitilde{}5,900 (half of rewinds) & 489 & \textbf{8.3\%} \\
+rewind + policy & \textasciitilde{}5,900 & 345 & \textbf{5.8\%} \\
+\bottomrule
+\end{longtable}
+\end{center}
+On real GD, mutations do about as well per attempt as random timings. The earlier fake-game test said otherwise. The policy is the weakest explorer, though it still won 2 of the 5 levels.
+
+\subsection*{4. A bug: the network was reset right after the run was found (levels 18, 20, 21)}
+\texttt{-{}\allowbreak{}-{}\allowbreak{}level-{}\allowbreak{}budget 20} (``not beaten in 20 min, so start a fresh network'') measures from the \emph{start of the level}, not from when the run was found. On every level where search took over 20 min, the network was scrapped about 1 s after its first cloning. It then had to re-clone from scratch: 2,600-3,200 steps instead of 800-900. It cost only \textasciitilde{}7 s per level this time, but it throws away a trained network for no reason.
+
+\subsection*{5. Dash: why it got stuck}
+\begin{itemize}
+\item The frontier reached 15.8\% at minute 0.3 and then barely moved: \textbf{15.78 → 15.80 → 15.88 → 15.89\%} over 5 minutes. Then nothing for the remaining 13 min (18 min, 4,965 attempts in total).
+\item \textbf{Likely cause (needs checking): the trainer measures progress as ``how far right the player got'' (x).}
+\begin{itemize}
+\item The PPO reward is forward x progress, clipped at zero.
+\item A run only replaces the frontier if it ends more than 1 unit further \emph{right}.
+\item 2.2 levels can move the player sideways or to the left, teleport it back, or keep it in place while the camera moves. In such a section a run that survives longer gets \textbf{no credit}: no reward and no new frontier, so the search can never keep it.
+\item Tiny 0.01\% steps followed by a dead stop are exactly what you'd see if x stops increasing.
+\item The mod already sends \texttt{isSideways} and \texttt{isGoingLeft} (player features 17-18), but the trainer never uses them.
+\item I haven't checked what is actually at 15.9\% (that needs GD). The one-minute way to confirm: replay the saved frontier and look at that spot.
+\end{itemize}
+\item \textbf{The policy collapsed on entering Dash (the ``loss function'' symptom).}
+\begin{itemize}
+\item The network arrived from Fingerdash, trained to replay Fingerdash's run by its clock (time input).
+\item The first Dash update had KL 0.11 (normally about 0.01). Entropy then dropped to 0.000 with hold rate 0.00 for about 8 updates (\textasciitilde{}2 min): the policy never pressed.
+\item The entropy controller pushed \texttt{ent\_\allowbreak{}coef} 0.013 → 0.124 and it recovered (entropy \textasciitilde{}0.6). The collapse cost \textasciitilde{}2 min of policy search, but it is \textbf{not} why Dash stalled. Every level since 18 had the same carry-over.
+\end{itemize}
+\item \textbf{One replay of the saved frontier died at 3.3\%} (1 of \textasciitilde{}4,500; never 3 in a row, so it wasn't cut back). This may be a new source of randomness in a 2.2 level. It's rare, but that is how the Clubstep trigger bug first showed up.
+\end{itemize}
+\section{Proposals (ordered by expected payoff for effort)}
+\begin{enumerate}
+\item \textbf{Measure progress by percent, not x} (fixes the likely Dash blocker; trainer only).
+\begin{itemize}
+\item GD's percent already handles teleports and direction changes the way the game itself counts them.
+\item Use \texttt{step.\allowbreak{}percent} for the frontier's ``better'' test (\texttt{offer}, candidates, repair), with a small epsilon.
+\item Base the PPO progress reward on percent gained per step × level length.
+\item Keep x only as a tiebreak.
+\item Test on the fake game for no regressions, then on Dash.
+\item If percent also stalls in that section, add a survival reward (ticks alive past the frontier) as the fallback.
+\end{itemize}
+\item \textbf{Fix the budget clock} (one line): restart \texttt{\_\allowbreak{}level\_\allowbreak{}t0} when the exact run is found, so the 20-min budget counts learning time only.
+\item \textbf{Fresh network per campaign level} (or at least re-init the output layer and reset \texttt{ent\_\allowbreak{}coef}).
+\begin{itemize}
+\item With time input every level is memorised on its own, so carrying weights over only brings the previous level's muscle memory.
+\item That caused the 2-min collapse on Dash.
+\item Cloning a fresh net takes under 10 s, and \texttt{beaten\_\allowbreak{}\textless{}level\textgreater{}.\allowbreak{}pt} files are unaffected.
+\end{itemize}
+\item \textbf{Rebalance search toward what works.}
+\begin{itemize}
+\item \texttt{-{}\allowbreak{}-{}\allowbreak{}frontier-{}\allowbreak{}mutate 0.\allowbreak{}15 → 0.\allowbreak{}30}.
+\item \texttt{-{}\allowbreak{}-{}\allowbreak{}frontier-{}\allowbreak{}random 0.\allowbreak{}5 → 0.\allowbreak{}65} (random timings beat the policy 8.3\% vs 5.8\% per attempt).
+\item A/B it on the next unbeaten level, or on ToE 2 / Deadlocked from scratch with \texttt{-{}\allowbreak{}-{}\allowbreak{}level-{}\allowbreak{}skip} off. Compare minutes to the full run against the table above.
+\end{itemize}
+\item \textbf{Stall-aware search.}
+\begin{itemize}
+\item When the frontier hasn't moved for over 1 min, the work is concentrated on one obstacle.
+\item Then spend most attempts on \emph{dense} mutations of the last 1-2 s: two edges at once, and every ±1-3 shift systematically instead of randomly, since there are only a few hundred combinations.
+\item The current window grows with \texttt{fails} up to 8 s, which spreads attempts thin exactly when the problem is local.
+\end{itemize}
+\item \textbf{Death snapshot in the journal}: at each frontier death, write the game mode, sideways/left flags, speed and the IDs of the 5 nearest objects. The next stuck level can then be diagnosed from the report without opening GD.
+\item \textbf{Determinism check for 2.2 levels}: replay Dash's saved frontier 50× (the \texttt{verify} machinery) and look for divergence at 3.3\%. If it shows up, reuse the Clubstep method (state fingerprints, first differing tick).
+\item \textbf{Longer term (unchanged): exact state save/restore} in the mod. With stalls being 1-6 min at one spot, exploring from a saved state just before the death instead of replaying \textasciitilde{}5,000 decisions would multiply attempts per minute right where it matters.
+\end{enumerate}
+Proposals 1-3 are small and independent. Doing them first and re-running Dash is the cheapest way to find out whether Dash is a progress-metric problem or a mechanics one.
+
+
+\end{document}

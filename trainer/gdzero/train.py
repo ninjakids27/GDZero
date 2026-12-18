@@ -224,6 +224,9 @@ class Trainer:
         else:
             self.campaign = Campaign(self.run_dir, parse_levels(args.campaign)) if args.campaign and not args.eval else None
         self._requested: int | None = None        # level last asked for with CMD_LOAD_LEVEL
+        from .netcheck import NetMonitor
+        self._net = NetMonitor()                   # cached "is the internet up" (a failed download isn't the level's fault)
+        self._net_said = 0.0
         self._load_level: int | None = None       # level to ask the mod to open next
         self.model_best: dict[str, float] = defaultdict(float)  # best greedy run from 0%
         # Best-exam weights (--exam-restore): PPO updates swung legit exams 75% -> 10% and back
@@ -892,7 +895,13 @@ class Trainer:
                     # The mod opens main level 1 when a download fails: the level we asked for
                     # is unavailable (deleted, server error); take another one. Any other level
                     # was opened by hand (Dec 7: that dropped a playable level): ask again.
-                    if self._requested == ladder.current and lid == 1:
+                    if self._requested == ladder.current and lid == 1 and not self._net.ok:
+                        # no internet (e.g. just woke from sleep): not the level's fault; ask again later
+                        if time.time() - self._net_said > 300:
+                            self._net_said = time.time()
+                            print(f"[gdzero] ladder: GD couldn't open level {ladder.current} and the network is "
+                                  f"down; asking again until it is back", flush=True)
+                    elif self._requested == ladder.current and lid == 1:
                         print(f"[gdzero] ladder: GD couldn't open level {ladder.current} "
                               f"({ladder.levels[ladder.current]['name']}); replacing it", flush=True)
                         ladder.fail(ladder.current, "unavailable")

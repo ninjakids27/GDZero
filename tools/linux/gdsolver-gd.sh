@@ -43,7 +43,11 @@ run)
     if [ "${SOLVER_VISIBLE:-0}" != 1 ] && command -v Xvfb > /dev/null; then
         d=${SOLVER_DISPLAY:-99}
         if [ ! -S "/tmp/.X11-unix/X$d" ]; then
-            setsid Xvfb ":$d" -screen 0 1280x720x24 -nolisten tcp > /dev/null 2>&1 < /dev/null &
+            # its own systemd unit when possible (Dec 16): started from a job's unit it pinned that unit's cgroup
+            if command -v systemd-run > /dev/null && systemd-run --user --quiet --collect --unit="gdzero-xvfb$d" \
+                    Xvfb ":$d" -screen 0 1280x720x24 -nolisten tcp 2>/dev/null; then :
+            else setsid Xvfb ":$d" -screen 0 1280x720x24 -nolisten tcp > /dev/null 2>&1 < /dev/null &
+            fi
             for _ in $(seq 50); do [ -S "/tmp/.X11-unix/X$d" ] && break; sleep 0.1; done
         fi
         disp_env=(-u WAYLAND_DISPLAY DISPLAY=":$d")

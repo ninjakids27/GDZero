@@ -18,8 +18,10 @@ rescuing() { [ -f "$RDIR/harvest.pid" ] && kill -0 "$(cat "$RDIR/harvest.pid")" 
 start_rescue() {
     rescuing && return
     mkdir -p "$RDIR"
-    [ -f "$RDIR/rescue.log" ] && cat "$RDIR/rescue.log" >> "$RDIR/rescue.old.log"
-    setsid nohup "$PY" -u -m gdzero rescue > "$RDIR/rescue.log" 2>&1 < /dev/null &
+    [ -f "$RDIR/rescue.log" ] && cat "$RDIR/rescue.log" >> "$RDIR/rescue.old.log" && : > "$RDIR/rescue.log"
+    # own systemd unit, capped (tools/linux/job.sh; Dec 16: jobs started from VS Code died with it)
+    GDZERO_CPU_WEIGHT=50 bash "$(dirname "$SELF")/job.sh" start rescue 8G --keep-children \
+        bash -c "exec '$PY' -u -m gdzero rescue >> '$RDIR/rescue.log' 2>&1 < /dev/null"
 }
 
 case "${1:-watch}" in
@@ -29,7 +31,9 @@ start)
     else
         mkdir -p "$DIR"
         [ -f "$DIR/harvest.log" ] && cat "$DIR/harvest.log" >> "$DIR/harvest.old.log"
-        setsid nohup "$PY" -u -m gdzero solveharvest > "$DIR/harvest.log" 2>&1 < /dev/null &
+        : > "$DIR/harvest.log"
+        GDZERO_CPU_WEIGHT=50 bash "$(dirname "$SELF")/job.sh" start harvest 12G --keep-children \
+            bash -c "exec '$PY' -u -m gdzero solveharvest ${GDZERO_HARVEST_ARGS:-} >> '$DIR/harvest.log' 2>&1 < /dev/null"
         for _ in $(seq 30); do running && break; sleep 1; done
         if running; then notify "Harvest started: it opens the solver GD and one GD of ours, minimized. STOP icon ends it."
         else notify "The harvest didn't start: see $DIR/harvest.log"; tail -5 "$DIR/harvest.log"; exit 1; fi

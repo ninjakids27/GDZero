@@ -238,6 +238,10 @@ class Rescue:
                     self.reopen_ladder()
                     self.start_trainer(self.write_levels(ids))
                     self.now = "searching"
+            if self.trainer is not None and self.trainer.poll() is None:
+                # GD leaks memory over hours (Dec 16: ~1.2 GB/h here); memwatch recycles it past
+                # --gd-max-gb, and the trainer just waits for a GD to connect again: start one.
+                self.ensure_gd()
             if self.trainer is not None:
                 if self.trainer.poll() is not None:
                     print(f"[rescue] trainer exited ({self.trainer.returncode})", flush=True)

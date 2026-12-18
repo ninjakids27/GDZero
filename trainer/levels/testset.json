@@ -1,0 +1,867 @@
+{
+ "created": "2026-12-16",
+ "note": "Frozen test set: the 172 levels harvested after gen273's level list froze (Dec 15 17:13), unseen by every curve model. 'test' = report only; 'val' = early stopping. sightread.find_demos never trains on them.",
+ "seed": 20261216,
+ "levels": [
+  {
+   "id": 109953,
+   "key": "stereo_madless_109953",
+   "split": "test"
+  },
+  {
+   "id": 184981,
+   "key": "Equinox_184981",
+   "split": "test"
+  },
+  {
+   "id": 456675,
+   "key": "Hyper_ice_Jumper_456675",
+   "split": "test"
+  },
+  {
+   "id": 1127183,
+   "key": "One_day_1127183",
+   "split": "test"
+  },
+  {
+   "id": 3418046,
+   "key": "Flappy_Skrillex_3418046",
+   "split": "test"
+  },
+  {
+   "id": 3430273,
+   "key": "Pokemon_Showdown_3430273",
+   "split": "test"
+  },
+  {
+   "id": 4822612,
+   "key": "Theory_of_Dynamix_4822612",
+   "split": "test"
+  },
+  {
+   "id": 4924197,
+   "key": "partyt_r_igng_4924197",
+   "split": "test"
+  },
+  {
+   "id": 5170604,
+   "key": "Theory_of_Geometry_5170604",
+   "split": "val"
+  },
+  {
+   "id": 5351206,
+   "key": "Through_the_Galaxy_5351206",
+   "split": "test"
+  },
+  {
+   "id": 5569003,
+   "key": "Freedom_5569003",
+   "split": "test"
+  },
+  {
+   "id": 5763091,
+   "key": "Futuristica_5763091",
+   "split": "test"
+  },
+  {
+   "id": 6078988,
+   "key": "Cosmic_Overdrive_6078988",
+   "split": "val"
+  },
+  {
+   "id": 6452955,
+   "key": "Theory_of_visible_v2_6452955",
+   "split": "val"
+  },
+  {
+   "id": 7054561,
+   "key": "Poltergeist_7054561",
+   "split": "test"
+  },
+  {
+   "id": 8638730,
+   "key": "SoundWave_8638730",
+   "split": "val"
+  },
+  {
+   "id": 9389783,
+   "key": "Dead_Moon_9389783",
+   "split": "test"
+  },
+  {
+   "id": 9468240,
+   "key": "Retroman_Adventures_9468240",
+   "split": "test"
+  },
+  {
+   "id": 11208388,
+   "key": "PacMaze_11208388",
+   "split": "test"
+  },
+  {
+   "id": 11499909,
+   "key": "stereo_madness_plus_11499909",
+   "split": "val"
+  },
+  {
+   "id": 11777209,
+   "key": "Hallowed_Ocean_11777209",
+   "split": "test"
+  },
+  {
+   "id": 11952229,
+   "key": "UniTy_11952229",
+   "split": "test"
+  },
+  {
+   "id": 11994178,
+   "key": "Well_Then_11994178",
+   "split": "test"
+  },
+  {
+   "id": 12149228,
+   "key": "Mayday_12149228",
+   "split": "test"
+  },
+  {
+   "id": 12175640,
+   "key": "Flight_simulator_12175640",
+   "split": "test"
+  },
+  {
+   "id": 12669731,
+   "key": "Unity_V2_12669731",
+   "split": "test"
+  },
+  {
+   "id": 12941126,
+   "key": "Nexus_12941126",
+   "split": "val"
+  },
+  {
+   "id": 13124928,
+   "key": "Bastion_Adventure_13124928",
+   "split": "test"
+  },
+  {
+   "id": 13155403,
+   "key": "Eradicator_13155403",
+   "split": "val"
+  },
+  {
+   "id": 13258026,
+   "key": "DownPour_13258026",
+   "split": "test"
+  },
+  {
+   "id": 13354115,
+   "key": "Toxic_Demise_13354115",
+   "split": "test"
+  },
+  {
+   "id": 13462249,
+   "key": "Telescope_13462249",
+   "split": "test"
+  },
+  {
+   "id": 13826617,
+   "key": "THE_SUPREME_LAB_13826617",
+   "split": "test"
+  },
+  {
+   "id": 14051742,
+   "key": "Crispy_Reaction_14051742",
+   "split": "val"
+  },
+  {
+   "id": 14309230,
+   "key": "AnotherCircles_14309230",
+   "split": "test"
+  },
+  {
+   "id": 15195827,
+   "key": "Celestial_Radiance_15195827",
+   "split": "val"
+  },
+  {
+   "id": 15266797,
+   "key": "Blaster_15266797",
+   "split": "test"
+  },
+  {
+   "id": 15757012,
+   "key": "Windflow_II_15757012",
+   "split": "val"
+  },
+  {
+   "id": 15840719,
+   "key": "Cursed_Mansion_15840719",
+   "split": "test"
+  },
+  {
+   "id": 16160657,
+   "key": "Pulsate_16160657",
+   "split": "test"
+  },
+  {
+   "id": 16269812,
+   "key": "The_Tempest_16269812",
+   "split": "val"
+  },
+  {
+   "id": 16964413,
+   "key": "Cheesecake_16964413",
+   "split": "test"
+  },
+  {
+   "id": 17103575,
+   "key": "Monody_Caverns_17103575",
+   "split": "test"
+  },
+  {
+   "id": 17177503,
+   "key": "BubbleBath_17177503",
+   "split": "test"
+  },
+  {
+   "id": 17614912,
+   "key": "Fragment_17614912",
+   "split": "test"
+  },
+  {
+   "id": 17988770,
+   "key": "belic_17988770",
+   "split": "test"
+  },
+  {
+   "id": 18359335,
+   "key": "Cycles_of_Life_2_18359335",
+   "split": "test"
+  },
+  {
+   "id": 19288971,
+   "key": "Holy_Milk_19288971",
+   "split": "test"
+  },
+  {
+   "id": 19735376,
+   "key": "Kill_Stealer_19735376",
+   "split": "test"
+  },
+  {
+   "id": 19855930,
+   "key": "Jolt_19855930",
+   "split": "val"
+  },
+  {
+   "id": 19924553,
+   "key": "Flare_19924553",
+   "split": "test"
+  },
+  {
+   "id": 20049386,
+   "key": "StufF_20049386",
+   "split": "test"
+  },
+  {
+   "id": 20358427,
+   "key": "Gravity_20358427",
+   "split": "val"
+  },
+  {
+   "id": 20742791,
+   "key": "Mantis_Showdown_20742791",
+   "split": "test"
+  },
+  {
+   "id": 21414182,
+   "key": "Bionic_Belly_Button_21414182",
+   "split": "test"
+  },
+  {
+   "id": 24254081,
+   "key": "Intergalactic_24254081",
+   "split": "val"
+  },
+  {
+   "id": 24568562,
+   "key": "Dis_Travel_24568562",
+   "split": "test"
+  },
+  {
+   "id": 25211712,
+   "key": "Showdown_25211712",
+   "split": "test"
+  },
+  {
+   "id": 25972978,
+   "key": "Halloween_Bitz_25972978",
+   "split": "val"
+  },
+  {
+   "id": 26369914,
+   "key": "Sunlit_World_26369914",
+   "split": "test"
+  },
+  {
+   "id": 27321956,
+   "key": "Sonder_27321956",
+   "split": "test"
+  },
+  {
+   "id": 27690100,
+   "key": "Slaughterhouse_27690100",
+   "split": "test"
+  },
+  {
+   "id": 28969151,
+   "key": "Mindblow_28969151",
+   "split": "test"
+  },
+  {
+   "id": 29151692,
+   "key": "Epic_29151692",
+   "split": "test"
+  },
+  {
+   "id": 29394539,
+   "key": "Killing_Spree_29394539",
+   "split": "val"
+  },
+  {
+   "id": 29566570,
+   "key": "Artificial_Dream_29566570",
+   "split": "test"
+  },
+  {
+   "id": 29721755,
+   "key": "Mythical_Shadow_29721755",
+   "split": "test"
+  },
+  {
+   "id": 30708526,
+   "key": "BlastWAve_30708526",
+   "split": "test"
+  },
+  {
+   "id": 31360528,
+   "key": "Prodigy_31360528",
+   "split": "test"
+  },
+  {
+   "id": 31537385,
+   "key": "Unarmed_31537385",
+   "split": "test"
+  },
+  {
+   "id": 32376428,
+   "key": "Ignis_32376428",
+   "split": "test"
+  },
+  {
+   "id": 32632867,
+   "key": "FeaRlesS_32632867",
+   "split": "test"
+  },
+  {
+   "id": 33163446,
+   "key": "ArcAdE_33163446",
+   "split": "test"
+  },
+  {
+   "id": 33321428,
+   "key": "Stomper_33321428",
+   "split": "test"
+  },
+  {
+   "id": 33649897,
+   "key": "Trauma_33649897",
+   "split": "test"
+  },
+  {
+   "id": 33767026,
+   "key": "Rewind_33767026",
+   "split": "test"
+  },
+  {
+   "id": 35058624,
+   "key": "Temporium_35058624",
+   "split": "test"
+  },
+  {
+   "id": 35225660,
+   "key": "Danger_35225660",
+   "split": "test"
+  },
+  {
+   "id": 35408211,
+   "key": "Weekend_35408211",
+   "split": "val"
+  },
+  {
+   "id": 35628576,
+   "key": "ShiFt_35628576",
+   "split": "test"
+  },
+  {
+   "id": 36301959,
+   "key": "Prismarine_36301959",
+   "split": "val"
+  },
+  {
+   "id": 36430972,
+   "key": "Electro_Dance_Off_36430972",
+   "split": "test"
+  },
+  {
+   "id": 36444197,
+   "key": "ViGor_36444197",
+   "split": "test"
+  },
+  {
+   "id": 38912874,
+   "key": "Dancing_38912874",
+   "split": "test"
+  },
+  {
+   "id": 39012231,
+   "key": "Tarantula_39012231",
+   "split": "test"
+  },
+  {
+   "id": 39691337,
+   "key": "Basic_after_basic_39691337",
+   "split": "test"
+  },
+  {
+   "id": 39961775,
+   "key": "Orange_Juice_39961775",
+   "split": "test"
+  },
+  {
+   "id": 40193107,
+   "key": "DelusionS_40193107",
+   "split": "test"
+  },
+  {
+   "id": 40202946,
+   "key": "Mystical_40202946",
+   "split": "val"
+  },
+  {
+   "id": 40693939,
+   "key": "Dreim_40693939",
+   "split": "test"
+  },
+  {
+   "id": 40794752,
+   "key": "Sizzle_40794752",
+   "split": "test"
+  },
+  {
+   "id": 42340388,
+   "key": "Nock_Em_Down_42340388",
+   "split": "test"
+  },
+  {
+   "id": 42556058,
+   "key": "Inferior_42556058",
+   "split": "test"
+  },
+  {
+   "id": 42809741,
+   "key": "funky_42809741",
+   "split": "test"
+  },
+  {
+   "id": 44417977,
+   "key": "Electromechanism_44417977",
+   "split": "test"
+  },
+  {
+   "id": 44480809,
+   "key": "Euphoria_44480809",
+   "split": "test"
+  },
+  {
+   "id": 45786260,
+   "key": "Purity_45786260",
+   "split": "test"
+  },
+  {
+   "id": 46032463,
+   "key": "exploding_box_46032463",
+   "split": "test"
+  },
+  {
+   "id": 47490086,
+   "key": "FurY_47490086",
+   "split": "test"
+  },
+  {
+   "id": 48073305,
+   "key": "Grimoire_Heart_48073305",
+   "split": "test"
+  },
+  {
+   "id": 48871881,
+   "key": "Forrest_Gamp_48871881",
+   "split": "test"
+  },
+  {
+   "id": 49219688,
+   "key": "Owo_49219688",
+   "split": "test"
+  },
+  {
+   "id": 49540012,
+   "key": "Impulse_Drop_49540012",
+   "split": "test"
+  },
+  {
+   "id": 49697813,
+   "key": "Inside_49697813",
+   "split": "test"
+  },
+  {
+   "id": 50680960,
+   "key": "Toy_Thief_50680960",
+   "split": "test"
+  },
+  {
+   "id": 51115607,
+   "key": "Code_51115607",
+   "split": "val"
+  },
+  {
+   "id": 51489522,
+   "key": "Valhalla_51489522",
+   "split": "val"
+  },
+  {
+   "id": 51674687,
+   "key": "NoTsRs_51674687",
+   "split": "test"
+  },
+  {
+   "id": 52367213,
+   "key": "Free_Fall_52367213",
+   "split": "test"
+  },
+  {
+   "id": 52679354,
+   "key": "My_Love_52679354",
+   "split": "test"
+  },
+  {
+   "id": 52843934,
+   "key": "Out_of_days_52843934",
+   "split": "val"
+  },
+  {
+   "id": 56026735,
+   "key": "Press_Start_III_56026735",
+   "split": "val"
+  },
+  {
+   "id": 56321709,
+   "key": "limitless_56321709",
+   "split": "val"
+  },
+  {
+   "id": 56712351,
+   "key": "Acid_Trip_56712351",
+   "split": "test"
+  },
+  {
+   "id": 56877453,
+   "key": "Thirteen_56877453",
+   "split": "test"
+  },
+  {
+   "id": 57311192,
+   "key": "Lockdown_57311192",
+   "split": "test"
+  },
+  {
+   "id": 57803923,
+   "key": "The_Hell_Bird_57803923",
+   "split": "test"
+  },
+  {
+   "id": 57828784,
+   "key": "The_Rupture_57828784",
+   "split": "test"
+  },
+  {
+   "id": 58708039,
+   "key": "layout_58708039",
+   "split": "val"
+  },
+  {
+   "id": 58878696,
+   "key": "NeXender_Game_58878696",
+   "split": "val"
+  },
+  {
+   "id": 59325766,
+   "key": "Sunlight_59325766",
+   "split": "test"
+  },
+  {
+   "id": 59715641,
+   "key": "Heartache_59715641",
+   "split": "val"
+  },
+  {
+   "id": 61641655,
+   "key": "Wondrous_61641655",
+   "split": "test"
+  },
+  {
+   "id": 64886856,
+   "key": "happy_halloween_64886856",
+   "split": "test"
+  },
+  {
+   "id": 64928703,
+   "key": "im_god_64928703",
+   "split": "val"
+  },
+  {
+   "id": 65483328,
+   "key": "Vehement_65483328",
+   "split": "test"
+  },
+  {
+   "id": 65555265,
+   "key": "An_65555265",
+   "split": "test"
+  },
+  {
+   "id": 67447101,
+   "key": "speequ_67447101",
+   "split": "val"
+  },
+  {
+   "id": 68061608,
+   "key": "NothinG_68061608",
+   "split": "val"
+  },
+  {
+   "id": 68662732,
+   "key": "Achlys_68662732",
+   "split": "test"
+  },
+  {
+   "id": 68899885,
+   "key": "uplift_68899885",
+   "split": "test"
+  },
+  {
+   "id": 70857612,
+   "key": "FREE_DEMON_70857612",
+   "split": "test"
+  },
+  {
+   "id": 70984171,
+   "key": "Audio_Boulevard_70984171",
+   "split": "val"
+  },
+  {
+   "id": 71099603,
+   "key": "VextrA_71099603",
+   "split": "test"
+  },
+  {
+   "id": 71310950,
+   "key": "Unnamed_0_71310950",
+   "split": "test"
+  },
+  {
+   "id": 73075685,
+   "key": "Folklore_73075685",
+   "split": "val"
+  },
+  {
+   "id": 73670615,
+   "key": "Anya_II_73670615",
+   "split": "test"
+  },
+  {
+   "id": 73896364,
+   "key": "Deconstructed_Level_73896364",
+   "split": "test"
+  },
+  {
+   "id": 74251705,
+   "key": "Colored_Eyes_ii_74251705",
+   "split": "test"
+  },
+  {
+   "id": 75286957,
+   "key": "Shukketsu_75286957",
+   "split": "val"
+  },
+  {
+   "id": 76859925,
+   "key": "Castle_76859925",
+   "split": "test"
+  },
+  {
+   "id": 77251347,
+   "key": "Another_Challenge_77251347",
+   "split": "val"
+  },
+  {
+   "id": 77455408,
+   "key": "mussum_77455408",
+   "split": "test"
+  },
+  {
+   "id": 77660587,
+   "key": "Neon_Castle_77660587",
+   "split": "test"
+  },
+  {
+   "id": 78233036,
+   "key": "Paper_Madness_78233036",
+   "split": "test"
+  },
+  {
+   "id": 79485177,
+   "key": "Finnish_Breakfast_79485177",
+   "split": "test"
+  },
+  {
+   "id": 82977900,
+   "key": "Not_a_Phobia_82977900",
+   "split": "test"
+  },
+  {
+   "id": 85252871,
+   "key": "FEEL_85252871",
+   "split": "val"
+  },
+  {
+   "id": 85910990,
+   "key": "Hubert_Jenkins_85910990",
+   "split": "test"
+  },
+  {
+   "id": 86594943,
+   "key": "Swing_86594943",
+   "split": "test"
+  },
+  {
+   "id": 88442691,
+   "key": "THE_SUN_VANISHED_88442691",
+   "split": "test"
+  },
+  {
+   "id": 88562080,
+   "key": "Morning_Coffee_88562080",
+   "split": "test"
+  },
+  {
+   "id": 90873227,
+   "key": "Unchangeable_World_90873227",
+   "split": "test"
+  },
+  {
+   "id": 93112968,
+   "key": "DamSt_93112968",
+   "split": "test"
+  },
+  {
+   "id": 95325555,
+   "key": "Goblar_95325555",
+   "split": "val"
+  },
+  {
+   "id": 96570950,
+   "key": "Clean_Slate_96570950",
+   "split": "test"
+  },
+  {
+   "id": 98821971,
+   "key": "Spider_Dance_98821971",
+   "split": "test"
+  },
+  {
+   "id": 102341601,
+   "key": "Groovy_Tower_102341601",
+   "split": "val"
+  },
+  {
+   "id": 111587711,
+   "key": "Ravenholm_111587711",
+   "split": "test"
+  },
+  {
+   "id": 113558768,
+   "key": "EQUALLY_113558768",
+   "split": "val"
+  },
+  {
+   "id": 117860804,
+   "key": "Electric_Nocturno_117860804",
+   "split": "val"
+  },
+  {
+   "id": 120299612,
+   "key": "Non_120299612",
+   "split": "test"
+  },
+  {
+   "id": 121472100,
+   "key": "FVIII_121472100",
+   "split": "test"
+  },
+  {
+   "id": 123168946,
+   "key": "Pacifist_123168946",
+   "split": "test"
+  },
+  {
+   "id": 123861148,
+   "key": "Infinite_Aura_123861148",
+   "split": "test"
+  },
+  {
+   "id": 124594674,
+   "key": "GD12_124594674",
+   "split": "test"
+  },
+  {
+   "id": 127539865,
+   "key": "night_owl_127539865",
+   "split": "test"
+  },
+  {
+   "id": 128665322,
+   "key": "red_alert_128665322",
+   "split": "test"
+  },
+  {
+   "id": 138519532,
+   "key": "Hellforge_138519532",
+   "split": "test"
+  },
+  {
+   "id": 139707366,
+   "key": "Crimson_Hell_139707366",
+   "split": "test"
+  },
+  {
+   "id": 144440000,
+   "key": "Swap_144440000",
+   "split": "val"
+  },
+  {
+   "id": 147159211,
+   "key": "Twenty_Five_147159211",
+   "split": "test"
+  }
+ ]
+}

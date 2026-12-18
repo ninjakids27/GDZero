@@ -56,12 +56,15 @@ def model_path(runs_dir: Path) -> Path:
     return runs_dir / "generalist" / "generalist.pt"
 
 
-def find_demos(runs_dir: Path) -> dict[str, Path]:
+def find_demos(runs_dir: Path, include_test: bool = False) -> dict[str, Path]:
     """Newest demo per level id across every run (verified exact runs preferred), never a reserved
-    goal level (levels/reserved.json, e.g. Cataclysm) or a held-out exam level: no model trains on them."""
+    goal level (levels/reserved.json, e.g. Cataclysm), a held-out exam level or a test/validation level
+    (levels/testset.json): no model trains on them. include_test=True only for scoring on the test set."""
     found: dict[str, tuple[int, float, Path]] = {}
     # Held-out exam levels too: the transfer test makes demos of them (runs/transfer-*/demos).
     reserved = heldout_ids(RESERVED) | heldout_ids(HELDOUT)
+    if not include_test:
+        reserved |= heldout_ids(TESTSET)
     for f in glob.glob(str(runs_dir / "*" / "demos" / "*.npz")):
         path = Path(f)
         if level_id_of(path.stem) in reserved:
@@ -114,33 +117,97 @@ def subset(demos: dict, n: int, seed: int) -> dict:
     return {keys[i]: demos[keys[i]] for i in sorted(order[:n].tolist())}
 
 
+def demo_cache_dir(runs_dir: Path) -> Path:
+    return runs_dir / ".demo-cache"
+
+
+def _mapped_objects(name: str, paths: list[Path], cache: Path) -> torch.Tensor | None:
+    """One level's object arrays ([N, 96, 46] fp16, the parts concatenated) as an uncompressed .npy
+    under `cache`, memory-mapped. Why (Dec 16): gen273's 1.26M states held ~11.3 GB of objects in
+    anonymous RAM; next to the solver harvest the laptop (38 GB, no swap) ran out and the OOM kill
+    took VS Code with it. Mapped pages live in the page cache: the kernel drops them under pressure
+    and reads them back, instead of killing a process. The key is the files' paths, sizes and
+    mtimes, so a changed demo gets a new file; older versions of the level are deleted."""
+    import hashlib
+    try:
+        sig = "|".join(f"{p}:{p.stat().st_size}:{p.stat().st_mtime_ns}" for p in paths)
+    except OSError:
+        return None
+    safe = "".join(c if c.isalnum() or c in "-_" else "_" for c in name)[:80]
+    f = cache / f"{safe}-{hashlib.sha1(sig.encode()).hexdigest()[:12]}.npy"
+    if not f.exists():
+        cache.mkdir(parents=True, exist_ok=True)
+        sizes, shape = [], None
+        for p in paths:
+            with np.load(p) as d:
+                if len(d["actions"]) == 0:
+                    continue
+                sizes.append((p, len(d["actions"])))
+                shape = d["objects"].shape[1:]
+        if not sizes:
+            return None
+        tmp = cache / f".{f.name}.{os.getpid()}.tmp"
+        out = np.lib.format.open_memmap(tmp, mode="w+", dtype=np.float16, shape=(sum(n for _, n in sizes),) + shape)
+        at = 0
+        for p, n in sizes:  # one part at a time: never more than one run's objects in RAM
+            with np.load(p) as d:
+                out[at:at + n] = d["objects"].astype(np.float16)
+            at += n
+        out.flush()
+        del out
+        os.replace(tmp, f)
+        for old in cache.glob(f"{safe}-*.npy"):  # stale versions of this level
+            if old != f:
+                old.unlink(missing_ok=True)
+    # "c" = copy-on-write: writable for torch (no warning), reads share the page cache, never written back
+    return torch.from_numpy(np.load(f, mmap_mode="c"))
+
+
 class DemoSet:
-    def __init__(self, demos: dict[str, Path | list[Path]], device: torch.device, clean: bool = False):
+    def __init__(self, demos: dict[str, Path | list[Path]], device: torch.device, clean: bool = False,
+                 mmap_dir: Path | None = None):
         """clean: train on labels without no-op presses (clean.py); "clean_actions" is always kept.
         A level can have several runs (its demo + assisted runs): they are concatenated, so the
-        level keeps one level's weight in a batch."""
+        level keeps one level's weight in a batch.
+        mmap_dir (CPU only): keep the object arrays memory-mapped from .npy files there (_mapped_objects)
+        instead of in RAM; only player features, counts and labels (~2% of the bytes) stay in RAM."""
         from .clean import clean_actions
+        mmap = mmap_dir is not None and device.type == "cpu"
         self.names, self.data = [], []
         for name, paths in demos.items():
+            paths = paths if isinstance(paths, list) else [paths]
             parts = []
-            for path in (paths if isinstance(paths, list) else [paths]):
+            for path in paths:
                 try:
                     with np.load(path) as d:
                         if len(d["actions"]) == 0:
                             continue
                         cleaned = clean_actions(d["player"], d["actions"]).astype(np.int64)
-                        parts.append(dict(
+                        part = dict(
                             player=torch.as_tensor(prep_player(d["player"])),
-                            objects=torch.as_tensor(d["objects"], dtype=torch.float16),
                             n=torch.as_tensor(d["num_objects"].astype(np.int64)),
                             actions=torch.as_tensor(cleaned if clean else d["actions"].astype(np.int64)),
-                            clean_actions=torch.as_tensor(cleaned)))
+                            clean_actions=torch.as_tensor(cleaned))
+                        if not mmap:
+                            part["objects"] = torch.as_tensor(d["objects"], dtype=torch.float16)
+                        parts.append(part)
                 except Exception as e:  # half-written file: skip it this time
                     print(f"[sightread] skipping {path} ({e})", flush=True)
             if not parts:
                 continue
             # (frame history, if used, may look across the seam between two runs: rare, harmless)
-            self.data.append({k: torch.cat([p[k] for p in parts]).to(device) for k in parts[0]})
+            entry = {k: torch.cat([p[k] for p in parts]).to(device) for k in parts[0]}
+            if mmap:
+                try:
+                    objs = _mapped_objects(name, paths, mmap_dir)
+                except Exception as e:
+                    print(f"[sightread] skipping {name} (cache: {e})", flush=True)
+                    continue
+                if objs is None or len(objs) != len(entry["actions"]):
+                    print(f"[sightread] skipping {name} (cache doesn't match the demo)", flush=True)
+                    continue
+                entry["objects"] = objs
+            self.data.append(entry)
             self.names.append(name)
         self.history: list[int] = []  # set per model (config "history")
 
@@ -176,7 +243,9 @@ def evaluate(model, ds: DemoSet, levels: list[int]) -> dict:
             j = torch.arange(s, min(s + 2048, len(d["actions"])), device=d["actions"].device)
             dev = next(model.parameters()).device  # demos may live in RAM
             with torch.autocast("cuda", dtype=amp_dtype(), enabled=dev.type == "cuda"):
-                logits, _ = model(ds.rows(d, j).to(dev), d["objects"][s:s + 2048].to(dev).float(),
+                # .clone(): a slice of a memory-mapped array handed to the GPU straight away gets its pages
+                # pinned, which turns the copy-on-write mapping into private RAM (Dec 16: 7 GB on 172 levels)
+                logits, _ = model(ds.rows(d, j).to(dev), d["objects"][s:s + 2048].clone().to(dev).float(),
                                   d["n"][s:s + 2048].to(dev))
             pred, y = logits.argmax(-1).cpu(), d["actions"][s:s + 2048].cpu()
             tp += int(((pred == 1) & (y == 1)).sum()); fn += int(((pred == 0) & (y == 1)).sum())
@@ -188,7 +257,8 @@ def evaluate(model, ds: DemoSet, levels: list[int]) -> dict:
 
 
 def train(model, opt, ds: DemoSet, steps: int, levels: list[int] | None, batch: int, seed: int,
-          duty: float = 1.0, log_every: int = 0, amp: bool = False) -> float:
+          duty: float = 1.0, log_every: int = 0, amp: bool = False, on_step=None) -> float:
+    """on_step(steps_done, loss): called after every step (periodic checkpoints)."""
     gen = torch.Generator().manual_seed(seed)
     dev = next(model.parameters()).device  # the demos may live in RAM (archbench)
     use_amp = amp and dev.type == "cuda"
@@ -218,6 +288,8 @@ def train(model, opt, ds: DemoSet, steps: int, levels: list[int] | None, batch: 
             left = el / (i + 1) * (steps - i - 1)
             print(f"  step {i + 1}/{steps}: loss {loss_v:.4f} | {(i + 1) / el:.1f} steps/s, "
                   f"done in ~{left / 60:.1f} min", flush=True)
+        if on_step is not None:
+            on_step(i + 1, loss_v)
         if duty < 1.0:  # leave the GPU to the trainer most of the time
             torch.cuda.synchronize() if torch.cuda.is_available() else None
             time.sleep((time.perf_counter() - t0) * (1.0 / max(0.05, duty) - 1.0))
@@ -230,11 +302,20 @@ def new_model(device, config: dict | None = None, lr: float = 3e-4):
     return model, opt
 
 
-def save(model, path: Path, names: list[str], steps: int, config: dict | None = None, meta: dict | None = None) -> None:
+def save(model, path: Path, names: list[str], steps: int, config: dict | None = None, meta: dict | None = None,
+         opt=None) -> None:
+    """Atomic (tmp + replace, fsynced): a kill mid-save leaves the previous file whole. `opt`: the
+    optimizer's state too, so a resumed run continues exactly instead of restarting Adam."""
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + ".tmp")
-    torch.save({"model": model.state_dict(), "config": dict(config or CONFIG), "levels": names, "steps": steps,
-                "prep": "raw24-hold0", "meta": meta or {}}, tmp)
+    data = {"model": model.state_dict(), "config": dict(config or CONFIG), "levels": names, "steps": steps,
+            "prep": "raw24-hold0", "meta": meta or {}}
+    if opt is not None:
+        data["opt"] = opt.state_dict()
+    with open(tmp, "wb") as fh:
+        torch.save(data, fh)
+        fh.flush()
+        os.fsync(fh.fileno())
     for i in range(20):  # a reader (the trainer) may hold the file for a moment
         try:
             os.replace(tmp, path)
@@ -260,6 +341,17 @@ def curve(ds: DemoSet, sizes: list[int], steps: int, batch: int, holdout: int, d
 
 HELDOUT = Path(__file__).resolve().parents[1] / "levels" / "heldout.json"
 RESERVED = Path(__file__).resolve().parents[1] / "levels" / "reserved.json"
+# Frozen Dec 16: the 172 "fresh" levels (harvested after gen273's list froze, unseen by every curve model), split
+# seeded into "test" (report only) and "val" (early stopping). Never trained on (find_demos excludes them).
+TESTSET = Path(__file__).resolve().parents[1] / "levels" / "testset.json"
+
+
+def testset_ids(split: str | None = None) -> set[int]:
+    try:
+        with open(TESTSET, encoding="utf-8") as f:
+            return {int(lv["id"]) for lv in json.load(f)["levels"] if split is None or lv["split"] == split}
+    except (OSError, ValueError, KeyError):
+        return set()
 
 
 def heldout_ids(path: Path = HELDOUT) -> set[int]:
@@ -277,12 +369,13 @@ def level_id_of(key: str) -> int | None:
 
 
 def training_demos(runs: Path, corrections: bool = False, levels_n: int = 0, levels_seed: int = 0,
-                   level_list: list[str] | None = None, corrections_runs: list[str] | None = None) -> dict:
+                   level_list: list[str] | None = None, corrections_runs: list[str] | None = None,
+                   include_test: bool = False) -> dict:
     """Every level with an exact run, never a held-out one (the exam's levels; a safety net: the
     harvest already excludes them), optionally only `level_list` (frozen for an experiment while
     the harvest adds levels), then optionally a nested subset, optionally with corrections."""
     held = heldout_ids()
-    demos = {k: v for k, v in find_demos(runs).items() if level_id_of(k) not in held}
+    demos = {k: v for k, v in find_demos(runs, include_test).items() if level_id_of(k) not in held}
     if level_list is not None:
         missing = sorted(set(level_list) - set(demos))
         if missing:
@@ -330,6 +423,10 @@ def main(argv: list[str]) -> None:
                    "folders, comma-separated (default: every run's)")
     p.add_argument("--fresh", action="store_true", help="start from a random network even if the file exists")
     p.add_argument("--lr", type=float, default=3e-4)
+    p.add_argument("--checkpoint-min", type=float, default=10.0, help="also save every N minutes during a run "
+                   "(model + optimizer, atomic), so a crash loses at most that much; 0 = only at the end")
+    p.add_argument("--in-ram", action="store_true", help="keep the object arrays in RAM instead of memory-mapping "
+                   "them from runs/.demo-cache (the pre-Dec 16 behaviour; needs ~9 KB of RAM per state)")
     a = p.parse_args(argv)
     device = torch.device("cuda" if torch.cuda.is_available() and not a.cpu else "cpu")
     torch.set_num_threads(2)  # torch's default spins a thread per core; the GDs need the CPU
@@ -353,6 +450,11 @@ def main(argv: list[str]) -> None:
         config = data.get("config", config)
         model, opt = new_model(device, config, a.lr)
         model.load_state_dict(data["model"])
+        if "opt" in data:
+            try:
+                opt.load_state_dict(data["opt"])
+            except (ValueError, KeyError) as e:
+                print(f"optimizer state not loaded ({e}): fresh AdamW", flush=True)
         total_steps = data.get("steps", 0)
         print(f"continuing {out} ({total_steps} steps, {len(data.get('levels', []))} levels)")
     level_list = json.loads(Path(a.level_list).read_text()) if a.level_list else None
@@ -369,16 +471,30 @@ def main(argv: list[str]) -> None:
             seen = sig
             # Demos in RAM, bf16 on the GPU: with 50 levels the demos took ~2 GB of GPU memory and,
             # next to 4 harvest GDs (Dec 12), pushed the card to 11.7/12 GB, where everything stalls.
-            ds = DemoSet(demos, torch.device("cpu"), clean=a.clean)
+            ds = DemoSet(demos, torch.device("cpu"), clean=a.clean,
+                         mmap_dir=None if a.in_ram else demo_cache_dir(runs))
             n_states = sum(len(d["actions"]) for d in ds.data)
             print(f"[sightread] {arch} -> {out}: {len(ds)} levels ({n_states:,} states"
                   f"{', with corrections' if a.corrections else ''}), {a.steps} steps", flush=True)
             t0 = time.time()
+            last_ck = [time.time()]
+
+            def checkpoint(done: int, loss_now: float, base=total_steps, names=ds.names, n_st=n_states) -> None:
+                # Periodic save (Dec 16): a run used to save only at its end, so a kill lost up to an hour.
+                if a.checkpoint_min > 0 and done < a.steps and time.time() - last_ck[0] >= a.checkpoint_min * 60:
+                    last_ck[0] = time.time()
+                    try:
+                        save(model, out, names, base + done, config, dict(meta, states=n_st, partial=True), opt=opt)
+                        print(f"  [checkpoint] {base + done} steps saved", flush=True)
+                    except Exception as e:  # never let a failed save end the run
+                        print(f"  [checkpoint] save failed: {e}", flush=True)
+
             loss = train(model, opt, ds, a.steps, None, a.batch, a.seed + total_steps,
-                         duty=a.duty if a.watch else 1.0, amp=True, log_every=max(1, a.steps // 10))
+                         duty=a.duty if a.watch else 1.0, amp=True, log_every=max(1, a.steps // 10),
+                         on_step=checkpoint)
             total_steps += a.steps
             ev = evaluate(model, ds, list(range(len(ds))))
-            save(model, out, ds.names, total_steps, config, dict(meta, states=n_states))
+            save(model, out, ds.names, total_steps, config, dict(meta, states=n_states), opt=opt)
             print(f"[sightread] {len(ds)} levels, {total_steps} steps ({time.time() - t0:.0f}s): loss {loss:.4f}, "
                   f"train bal-acc {ev['bal']:.3f} -> {out}", flush=True)
             new = not log.exists()

@@ -115,6 +115,12 @@ def write_atomic(path: Path, text: str) -> None:
     tmp = path.with_name(path.name + ".tmp")
     tmp.write_text(text, encoding="utf-8")
     os.replace(tmp, path)
+    if path.suffix == ".md":  # LaTeX version too (the user reads .tex, Dec 16)
+        try:
+            from .texreport import write_tex
+            write_tex(text, path)
+        except Exception as e:
+            print(f"[report] .tex not written: {e}", flush=True)
 
 
 def model_file(runs: Path, model: str) -> Path:

@@ -89,6 +89,20 @@ def timing_scores(pred: np.ndarray, y: np.ndarray) -> tuple[float, float, float]
 
 @torch.no_grad()
 def score_level(model, d: dict, labels: str = "actions", ds=None) -> dict:
+    return score_pred(predict_level(model, d, ds), d[labels].cpu().numpy())
+
+
+def score_pred(pred: np.ndarray, y: np.ndarray) -> dict:
+    """Greedy predictions of one run vs its labels: balanced accuracy, onset F1, reach, mistakes per 10 s."""
+    hold_r = (pred[y == 1] == 1).mean() if (y == 1).any() else 1.0
+    rel_r = (pred[y == 0] == 0).mean() if (y == 0).any() else 1.0
+    f1, reach, per10s = timing_scores(pred, y)
+    return dict(bal_acc=float((hold_r + rel_r) / 2), onset_f1=f1, reach=reach, mistakes_10s=per10s)
+
+
+@torch.no_grad()
+def predict_level(model, d: dict, ds=None) -> np.ndarray:
+    """The model's greedy action on every state of one run."""
     model.eval()
     dev = next(model.parameters()).device
     preds = []
@@ -96,16 +110,12 @@ def score_level(model, d: dict, labels: str = "actions", ds=None) -> dict:
         with torch.autocast("cuda", dtype=torch.bfloat16, enabled=dev.type == "cuda" and fast_bf16()):
             j = torch.arange(s, min(s + 512, len(d["actions"])))
             rows = ds.rows(d, j) if ds is not None else d["player"][j]
-            logits, _ = model(rows.to(dev), d["objects"][s:s + 512].to(dev).float(),
+            # .clone(): never hand a memory-mapped slice to the GPU directly (sightread.evaluate)
+            logits, _ = model(rows.to(dev), d["objects"][s:s + 512].clone().to(dev).float(),
                               d["n"][s:s + 512].to(dev))
         preds.append(logits.argmax(-1))
     model.train()
-    pred = torch.cat(preds).cpu().numpy()
-    y = d[labels].cpu().numpy()
-    hold_r = (pred[y == 1] == 1).mean() if (y == 1).any() else 1.0
-    rel_r = (pred[y == 0] == 0).mean() if (y == 0).any() else 1.0
-    f1, reach, per10s = timing_scores(pred, y)
-    return dict(bal_acc=float((hold_r + rel_r) / 2), onset_f1=f1, reach=reach, mistakes_10s=per10s)
+    return torch.cat(preds).cpu().numpy()
 
 
 @torch.no_grad()

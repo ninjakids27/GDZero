@@ -46,6 +46,11 @@ def main() -> None:
     sub.add_parser("transfer", help="paired test: do new levels learn faster from the generalist than from scratch?",
                    add_help=False)
     sub.add_parser("curve", help="first-try curve: held-out %% vs number of training levels (10/50/100/273)", add_help=False)
+    sub.add_parser("autotrain", help="retrain the generalist as new levels arrive (early stopping, publish if better)", add_help=False)
+    sub.add_parser("rl", help="closed-loop RL: one network plays the training levels in GD and learns (PPO)", add_help=False)
+    sub.add_parser("rescueab", help="rescue A/B: random timings vs the generalist as search explorer", add_help=False)
+    sub.add_parser("texreport", help="convert a Markdown report to a LaTeX document", add_help=False)
+    sub.add_parser("memwatch", help="memory watchdog: log per job unit, stop training when memory runs low", add_help=False)
     sub.add_parser("catalog", help="every rated level + the 10,000 most-liked unrated ones, labelled", add_help=False)
     sub.add_parser("bridge", help="Linux: lets GD's pause-menu buttons start the trainer (systemd service)",
                    add_help=False)
@@ -73,6 +78,26 @@ def main() -> None:
     if len(sys.argv) > 1 and sys.argv[1] == "curve":
         from . import curve
         curve.main(sys.argv[2:])
+        return
+    if len(sys.argv) > 1 and sys.argv[1] == "autotrain":
+        from . import autotrain
+        autotrain.main(sys.argv[2:])
+        return
+    if len(sys.argv) > 1 and sys.argv[1] == "rl":
+        from . import rl
+        rl.main(sys.argv[2:])
+        return
+    if len(sys.argv) > 1 and sys.argv[1] == "rescueab":
+        from . import rescueab
+        rescueab.main(sys.argv[2:])
+        return
+    if len(sys.argv) > 1 and sys.argv[1] == "texreport":
+        from . import texreport
+        texreport.main(sys.argv[2:])
+        return
+    if len(sys.argv) > 1 and sys.argv[1] == "memwatch":
+        from . import memwatch
+        memwatch.main(sys.argv[2:])
         return
     if len(sys.argv) > 1 and sys.argv[1] == "catalog":
         from . import catalog

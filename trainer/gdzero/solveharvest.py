@@ -37,9 +37,23 @@ from . import rhythm as rhythm_mod
 from .assist import Game, _safe, record
 from .env import Disconnected, GameServer
 from .progress import bar, hm
+from .netcheck import network_up
 from .search import TimingModel
 
 TRAINER = Path(__file__).resolve().parents[1]
+def network_error(e: BaseException) -> bool:
+    """A failure of the connection, not of the level (DNS, refused/reset, timeouts, HTTP 429/5xx)."""
+    import socket
+    import urllib.error
+    if isinstance(e, urllib.error.HTTPError):
+        return e.code == 429 or e.code >= 500
+    if isinstance(e, (urllib.error.URLError, socket.timeout, ConnectionError, TimeoutError, socket.gaierror)):
+        return True
+    s = str(e).lower()
+    return any(k in s for k in ("name resolution", "timed out", "connection reset", "connection refused",
+                                "network is unreachable"))
+
+
 FIELDS = ["time", "id", "name", "tier", "solved", "solve_end", "solve_s", "imported", "how", "attempts", "repairs",
           "import_s", "decisions", "presses_per_s", "fast", "slow"]
 TIERS = ["easy", "normal", "hard", "harder", "insane", "easy demon", "medium demon", "hard demon", "insane demon",
@@ -118,11 +132,26 @@ class Harvest:
             lid = int(lv["id"])
             root = self.solve_root / str(lid)
             self.now = f"solving {lv['name']} ({lv['tier']})"
-            try:
-                res = gdsolve.solve_native(lid, root, self.a.minutes, 4, self.a.rhythm, self.a.threads,
-                                           lambda el: None)
-            except Exception as e:  # download failed etc.
-                res = dict(solved=0, end=f"error: {e}"[:80], seconds=0.0)
+            waited = 0
+            while True:
+                try:
+                    res = gdsolve.solve_native(lid, root, self.a.minutes, 4, self.a.rhythm, self.a.threads,
+                                               lambda el: None)
+                except Exception as e:  # download failed etc.
+                    if network_error(e) and not self.stop.is_set():
+                        # Dec 17: the laptop woke from sleep before its network did and 3,082 levels were marked
+                        # tried in 2 s. A network error says nothing about the level: wait and retry this one.
+                        if waited % 600 == 0:
+                            print(f"[solveharvest] network down ({str(e)[:60]}); waiting, then retrying "
+                                  f"{lv['name']}", flush=True)
+                        self.now = f"waiting for the network ({waited // 60} min)"
+                        self.stop.wait(30)
+                        waited += 30
+                        continue
+                    res = dict(solved=0, end=f"error: {e}"[:80], seconds=0.0)
+                break
+            if self.stop.is_set() and waited:
+                break
             while not self.stop.is_set():
                 try:
                     self.solved_q.put((lv, res, root / f"solution_lv{lid}_dp.txt"), timeout=5)
@@ -212,6 +241,14 @@ class Harvest:
                 for attempt in range(2):  # a lost GD connection gets one retry with a fresh GD
                     try:
                         s = game.load(lid)
+                        waited = 0
+                        while s is None and not network_up() and not self.stop.is_set():
+                            # our GD downloads the level itself: no network is not "unavailable"
+                            self.now = f"waiting for the network to import {name} ({waited // 60} min)"
+                            self.stop.wait(30)
+                            waited += 30
+                            if network_up():
+                                s = game.load(lid)
                         if s is None:
                             info["how"] = "level unavailable in our GD"
                             break
@@ -244,6 +281,10 @@ class Harvest:
                 if new:
                     w.writeheader()
                 w.writerow(row)
+            try:  # the level is done: its solver folder is scratch now (only the plan is kept)
+                gdsolve.prune_level_dir(self.solve_root / str(lid))
+            except OSError as e:
+                print(f"[solveharvest] prune {lid}: {e}", flush=True)
             self.done += 1
             self.demos += int(run is not None)
             self.per_level.append(time.time() - last)

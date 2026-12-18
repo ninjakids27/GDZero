@@ -1,0 +1,270 @@
+\documentclass[11pt]{article}
+\usepackage[margin=2.2cm]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{longtable}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\usepackage[hidelinks]{hyperref}
+\usepackage{newunicodechar}
+\newunicodechar{→}{\ensuremath{\rightarrow}}
+\newunicodechar{←}{\ensuremath{\leftarrow}}
+\newunicodechar{≥}{\ensuremath{\geq}}
+\newunicodechar{≤}{\ensuremath{\leq}}
+\newunicodechar{×}{\ensuremath{\times}}
+\newunicodechar{±}{\ensuremath{\pm}}
+\newunicodechar{≈}{\ensuremath{\approx}}
+\newunicodechar{−}{\ensuremath{-}}
+\newunicodechar{µ}{\ensuremath{\mu}}
+\newunicodechar{…}{\ldots}
+\newunicodechar{ᵀ}{\ensuremath{^{T}}}
+\newunicodechar{√}{\ensuremath{\surd}}
+\newunicodechar{✓}{\ensuremath{\checkmark}}
+\usepackage{amssymb}
+\setlist{noitemsep,topsep=3pt}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{5pt}
+\renewcommand{\arraystretch}{1.15}
+\title{GDZero: the move to the laptop, the generalisation study, and whether generalisation can be shown}
+\author{GDZero}
+\date{\today}
+\begin{document}
+\maketitle
+
+*Dec 12-13, 2026. Branch \texttt{laptop-{}\allowbreak{}move}. Numbers come from \texttt{trainer/\allowbreak{}runs/\allowbreak{}} (not in git); where to find them is noted.*
+
+\section*{1. Summary}
+\begin{itemize}
+\item \textbf{The project runs on the laptop.} The laptop has EndeavourOS, an RX 6700S and a Ryzen 9 6900HS. GD and Geode run under Proton, and the Windows-built mod works unchanged. Determinism held: 26/26 saved exact runs still win in \texttt{verify}. The one failure is Theory of Everything, which was already stale on Windows. Level 14 here is the original Clubstep, not the remix the Windows GD had.
+\item \textbf{The pause-menu buttons work on Linux} through a small bridge. A \texttt{.\allowbreak{}bat} inside Wine talks over files to a systemd user service, and the service starts the trainer natively.
+\item \textbf{A measurement and experiment pipeline for generalisation is running unattended.} It has two parts:
+\begin{itemize}
+\item \texttt{gdzero assist} measures how often a model needs help per minute of an unseen level.
+\item \texttt{gdzero study} trains 14 sight-readers and scores each on 20 held-out levels. The questions are data scaling, architecture, and learning from its own mistakes (DAgger).
+\item It shows progress and an ETA, and has a kill switch and desktop icons.
+\end{itemize}
+\item \textbf{Speed.} Training went from 5.4 to 7.6 steps/s with the same results, and the GDs are managed better. The study's ETA dropped from about 22.7 h to about 18 h; it should finish around Mon Dec 15, 06:20.
+\item \textbf{Where generalisation stands today: barely above nothing.} The old generalist (54 training levels) was evaluated on 9 of the 20 held-out levels so far:
+\begin{itemize}
+\item on first sight it reaches 3.4\% of a level on average;
+\item it needs 28 interventions per minute (median 26), so it is helped about every 2 s;
+\item it sight-read 0 of 9 levels.
+\end{itemize}
+\item \textbf{Feasibility (Section 6):}
+\begin{itemize}
+\item \emph{Measurable} generalisation is feasible within days. That means held-out performance that improves with more training levels or with on-policy corrections, with confidence intervals.
+\item Sight-reading a new level in one attempt is not feasible with 62 levels and the current model. It is probably out of reach for many rated levels even in principle.
+\item The most convincing claim that can realistically be reached is \emph{transfer}: a pretrained model learns an unseen level in far fewer attempts than one starting from scratch.
+\end{itemize}
+\end{itemize}
+\section*{2. What was done}
+\subsection*{2.1 Linux port (Dec 12)}
+\begin{center}\small
+\begin{tabularx}{\linewidth}{lX}
+\toprule
+\textbf{Piece} & \textbf{How} \\
+\midrule
+GD + Geode 6.1.0 & Steam Proton Experimental, launch option \texttt{WINEDLLOVERRIDES="xinput1\_\allowbreak{}4=n,\allowbreak{}b" \%command\%} \\
+Mod & The Windows-built \texttt{adam-{}\allowbreak{}ibrahim.\allowbreak{}gdzero.\allowbreak{}geode} (protocol v8) plus \texttt{geode.\allowbreak{}node-{}\allowbreak{}ids} 1.25.1. Settings point at \texttt{Z:\textbackslash{}home\textbackslash{}adam\textbackslash{}Projects\textbackslash{}GDZero\textbackslash{}trainer} (Wine's \texttt{Z:} is \texttt{/\allowbreak{}}). \\
+Trainer & \texttt{.\allowbreak{}venv} with Python 3.14 and torch 2.14.1+rocm7.2. \texttt{HSA\_\allowbreak{}OVERRIDE\_\allowbreak{}GFX\_\allowbreak{}VERSION=10.\allowbreak{}3.\allowbreak{}0} is needed, otherwise torch core-dumps on gfx1032. \texttt{HIP\_\allowbreak{}VISIBLE\_\allowbreak{}DEVICES=0} hides the iGPU. Both are set in \texttt{gdzero/\allowbreak{}\_\allowbreak{}\_\allowbreak{}init\_\allowbreak{}\_\allowbreak{}.\allowbreak{}py}. \\
+Scripts & \texttt{tools/\allowbreak{}env.\allowbreak{}sh} (paths), \texttt{tools/\allowbreak{}autopilot.\allowbreak{}sh} (port of autopilot.ps1). It launches GD through \texttt{SteamLinuxRuntime\_\allowbreak{}4/\allowbreak{}\_\allowbreak{}v2-{}\allowbreak{}entry-{}\allowbreak{}point .\allowbreak{}.\allowbreak{}.\allowbreak{} proton}, and a second GD needs the \texttt{run} verb because \texttt{waitforexitandrun} waits for the first one's wineserver. \\
+Checks & Smoke tests pass. \texttt{verify} passes 26/26 on levels 1-21. A short real campaign beat Stereo Madness in 1.2 min and found Back On Track's exact run in 1.0 min. Main levels run at \textasciitilde{}11,600 decisions/s with snapshots and no crashes. \\
+\bottomrule
+\end{tabularx}
+\end{center}
+\subsection*{2.2 Pause-menu bridge}
+The mod starts the trainer with \texttt{CreateProcess}, which would run Python inside Wine. Instead, the mod's ``python'' setting points at \texttt{tools/\allowbreak{}linux/\allowbreak{}gdzero-{}\allowbreak{}bridge.\allowbreak{}bat}:
+
+\begin{enumerate}
+\item It writes the request into \texttt{trainer/\allowbreak{}runs/\allowbreak{}.\allowbreak{}bridge/\allowbreak{}} and heartbeats while it runs.
+\item \texttt{python -{}\allowbreak{}m gdzero bridge} (systemd user service \texttt{gdzero-{}\allowbreak{}bridge}, installed by \texttt{tools/\allowbreak{}linux/\allowbreak{}install-{}\allowbreak{}bridge.\allowbreak{}sh}) starts \texttt{gdzero train\textbar{}\allowbreak{}play} natively. Only those two commands are accepted.
+\item It stops the trainer when the heartbeat stops (Stop pressed or GD closed) and returns the exit code and the log tail.
+\end{enumerate}
+All of these paths were tested with the mod's exact command line inside the Proton prefix. \textbf{No one has clicked the real buttons yet.}
+
+\subsection*{2.3 Measuring sight-reading: \texttt{gdzero assist}}
+The earlier measure was the held-out exam: one greedy attempt, record the \%. It is honest, but it saturates. Every model dies in the first 1-3\%, so it can't tell a slightly better model from a worse one.
+
+\texttt{assist.\allowbreak{}py} gives a denser number. The model plays greedily. When it dies, a GD-verified search finds the smallest fix: the fewest inputs to change shortly before the death so the run gets past it. The fix counts as one intervention, and the model plays on. The metric is \textbf{interventions per minute of level}, computed over the first 60 s of each level; 0 means the level was sight-read.
+
+Implementation notes:
+
+\begin{itemize}
+\item The search reuses frontier tricks: replay prefixes, v8 snapshots and restores, random timings, mutations, and sampling from the model.
+\item Successes from restored states are re-verified with a full replay from 0\%. Snapshot restores are not always exact on online levels; verification caught 2-3\% mismatches.
+\item Every fix is logged to \texttt{runs/\allowbreak{}assist/\allowbreak{}\textless{}tag\textgreater{}.\allowbreak{}jsonl}, with the death tick, the fix span, the method and the attempts.
+\item \texttt{-{}\allowbreak{}-{}\allowbreak{}collect RUN} turns the same procedure into training data. The model's own states plus the fixes, verified in GD, are saved to \texttt{runs/\allowbreak{}RUN/\allowbreak{}corrections/\allowbreak{}}. This is DAgger with GD as the expert (Ross et al., 2011).
+\end{itemize}
+\subsection*{2.4 The study: \texttt{gdzero study} (plan \texttt{gen1})}
+The 62 training levels are frozen in \texttt{runs/\allowbreak{}study/\allowbreak{}levels.\allowbreak{}json}: 21 main levels, 6 ladder and 35 harvested online levels. The 20 held-out levels (\texttt{levels/\allowbreak{}heldout.\allowbreak{}json}, 2 per tier) are excluded everywhere. Every model trains 20,000 steps from scratch and is scored with \texttt{assist} on the held-out levels.
+
+\begin{center}\small
+\begin{tabularx}{\linewidth}{XXl}
+\toprule
+\textbf{Question} & \textbf{Models} & \textbf{Comparison} \\
+\midrule
+Baseline & E0 = the old generalist (54 levels, 56k steps) & reference \\
+More levels help? & T-n8, T-n16, T-n32, T-all (62), nested subsets & paired, per level \\
+Architecture & T-all vs +fourier, +fourier+film, +film, raster, mlp & paired \\
+Own mistakes help? (DAgger) & T-all → collect c1 → T-c1 → collect c2 → T-c2 & paired \\
+Noise & T-all-s1 (second seed) & paired \\
+\bottomrule
+\end{tabularx}
+\end{center}
+The report (\texttt{gdzero study -{}\allowbreak{}-{}\allowbreak{}report} → \texttt{runs/\allowbreak{}study/\allowbreak{}report.\allowbreak{}md}) gives, per model:
+
+\begin{itemize}
+\item mean and median interventions/min;
+\item levels sight-read;
+\item first-look \%;
+\item coverage;
+\item paired differences with 95\% bootstrap confidence intervals.
+\end{itemize}
+The scheduler:
+
+\begin{itemize}
+\item runs one GPU job and up to 4 GD jobs at a time;
+\item opens GDs only when a job needs them and restarts hung ones;
+\item resumes after a stop;
+\item takes over still-running jobs after a restart;
+\item keeps state in \texttt{runs/\allowbreak{}study/\allowbreak{}state.\allowbreak{}json} and job logs in \texttt{runs/\allowbreak{}study/\allowbreak{}logs/\allowbreak{}}.
+\end{itemize}
+\textbf{Watching and stopping:}
+
+\begin{itemize}
+\item Desktop icons \emph{GDZero Study: Start / Progress / STOP}, or \texttt{tools/\allowbreak{}linux/\allowbreak{}study.\allowbreak{}sh start\textbar{}\allowbreak{}watch\textbar{}\allowbreak{}stop}.
+\item \texttt{gdzero progress -{}\allowbreak{}-{}\allowbreak{}watch} shows bars, time left per job and the finish time.
+\end{itemize}
+\subsection*{2.5 Speed work (Dec 13, after ``this is running really slowly'')}
+\begin{center}\small
+\begin{tabularx}{\linewidth}{XXX}
+\toprule
+\textbf{Finding} & \textbf{Fix} & \textbf{Effect} \\
+\midrule
+bf16 autocast is emulated on RDNA2 & \texttt{model.\allowbreak{}fast\_\allowbreak{}bf16()} & 1.9 → 5.4-6.0 steps/s (Dec 12) \\
+PyTorch's attention path ran 20 ms vs 8 ms for plain softmax(QKᵀ)V. Flash and mem-efficient kernels aren't available for gfx1030. & \texttt{model.\allowbreak{}encoder\_\allowbreak{}layer}: same weights, outputs equal to 1e-9 & about 13\% per step \\
+Every op is memory-bound (\textasciitilde{}50k tokens × 128 features) & fp16 autocast + GradScaler (\texttt{model.\allowbreak{}amp\_\allowbreak{}dtype}) & together \textbf{5.4 → 7.6 steps/s}. Loss at 2k/4k steps: 0.5715/0.5479 (fp32) vs 0.5730/0.5457 (fp16). \\
+Idle autopilot GDs loop deaths in Stereo Madness and slowed training to 6.0 steps/s & GDs open on demand and close after 3 idle min & training back to \textasciitilde{}7.2-7.6 steps/s \\
+Spots no fix was found for cost 10-20 min each, although 95\% of 291 fixes needed ≤106 attempts & fix budget 400 → 150 attempts, at most 8 min per level & per-level time roughly halved \\
+GD on online levels: 600-1,500 decisions/s, 95\% of it GD's own update, trainer 0-8\% & not fixable from our side; run more GDs instead (2 → 4) &  \\
+\bottomrule
+\end{tabularx}
+\end{center}
+\section*{3. Results so far}
+\subsection*{3.1 Before the study (Windows, Dec 11-12)}
+\begin{itemize}
+\item \textbf{Held-out exam} (one greedy attempt, 20 levels):
+\begin{itemize}
+\item mean 2.3\% (generalist trained on 27 levels);
+\item mean 2.6\% (52 levels);
+\item best 17\% on Distant Horizon (easy);
+\item most levels end at 1-3\%.
+\end{itemize}
+\item \textbf{Offline} (archbench, 5-fold by level): balanced accuracy on unseen levels is 0.58-0.61 for every architecture tried, where 0.5 is chance. On training levels it is 0.90.
+\item \textbf{Cleaning labels} (removing presses that provably do nothing) did not help offline: 30.5 vs 30.6 mistakes per 10 s.
+\item \textbf{The legitimate per-level model} (no clock input, generalist start, clone + backplay + PPO) beat main levels 1-9 from 0\%. So the observation (player plus up to 96 objects) carries enough information to play real levels; it just has to be learned per level.
+\end{itemize}
+\subsection*{3.2 The study, first numbers (E0, 9/20 held-out levels, budget 150)}
+\begin{center}\small
+\begin{longtable}{lllllll}
+\toprule
+\textbf{Level} & \textbf{Tier} & \textbf{First look \%} & \textbf{Interventions} & \textbf{Covered s} & \textbf{Int/min} & \textbf{Stuck} \\
+\midrule
+Awe & easy & 2.8 & 14 & 60 & 14.0 &  \\
+Distant Horizon & easy & 12.5 & 5 & 60 & 5.0 &  \\
+Strange Dimension & normal & 2.0 & 26 & 60 & 26.0 &  \\
+The Pixelverse & normal & 3.5 & 20 & 33 & 36.2 & yes \\
+Amorous & hard & 3.5 & 12 & 28 & 26.1 & yes \\
+Metro & hard & 0.6 & 14 & 20 & 41.0 & yes \\
+werd & harder & 1.7 & 43 & 50 & 51.5 & yes \\
+Dizzy World & harder & 2.4 & 3 & 7 & 27.1 & yes \\
+RUINS & insane & 2.0 & 9 & 22 & 25.1 & yes \\
+\bottomrule
+\end{longtable}
+\end{center}
+\textbf{Reading:}
+
+\begin{itemize}
+\item The baseline needs help about every 1-12 s; the mean is 28/min, about every 2 s.
+\item Easy levels are clearly easier (5-14/min), so the metric tracks difficulty.
+\item \textbf{6 of 9 levels end ``stuck''}: a spot where no fix was found within the budget. Coverage is short there, which makes those per-minute rates noisy.
+\item Mean coverage barely moved with the budget cut: 39.8 s now vs 41.4 s at budget 400 on the same 8 levels.
+\item But single levels changed a lot: Metro got stuck at 20 s instead of covering 60 s, while werd got further.
+\item This noise is the main weakness of the measure (Section 4.2).
+\end{itemize}
+The other 13 models are in the queue. Check with \texttt{tools/\allowbreak{}linux/\allowbreak{}study.\allowbreak{}sh status}; the report comes at the end.
+
+\section*{4. Reflection}
+\subsection*{4.1 Moves that worked}
+\begin{itemize}
+\item \textbf{Keeping the mod as is.} It wasn't rebuilt for Linux. The Windows build under Proton was deterministic, and checking that first with \texttt{verify} before anything else was the right order.
+\item \textbf{A denser metric before more experiments.} First-look \% can't separate models that all die at 1-3\%. Interventions per minute can, and it also names \emph{where} and \emph{how often} the model fails.
+\item \textbf{Freezing the data and pairing the comparisons.} Every model is scored on the same 20 levels, so per-level difficulty, by far the largest source of variance, cancels in the paired differences.
+\item \textbf{Profiling before guessing.} The slow step turned out not to be data loading (4.9 ms of 190 ms) but the attention implementation and memory traffic. Both were fixed with outputs checked against the old code.
+\end{itemize}
+\subsection*{4.2 Mistakes and weak spots, honestly}
+\begin{itemize}
+\item \textbf{The study started before it was profiled on this GPU.} The 1.4x training speedup was found only after the user saw it was slow. It cost about 1.5 h of compute and a restart.
+\item \textbf{All GDs opened up front.} Three sat idle, looping deaths and taking CPU and GPU time from training, until the user noticed.
+\item \textbf{The progress display misread an old log} after the first restart. It showed step 8,000 for a run that had just started.
+\item \textbf{The evaluation budget changed after E0 had started.} E0 was rerun so all models share one budget; its old rows are in \texttt{runs/\allowbreak{}assist/\allowbreak{}old-{}\allowbreak{}budget400/\allowbreak{}}. But the claim that ``the scores barely change'' holds only on average. A stuck spot ends the whole level, so one budget-dependent failure can change a level's coverage a lot (Metro).
+\item \textbf{The measure has known biases:}
+\begin{itemize}
+\item Only the first 60 s of each level count.
+\item A stuck spot isn't counted as an intervention, so a model that dies at an unfixable spot isn't penalised for it.
+\item With 20 levels, a difference of roughly 15-20\% in int/min is about the smallest the study can detect (Section 6).
+\end{itemize}
+\item \textbf{No ``untrained'' baseline in the plan.} To show the trained models learned \emph{anything} transferable, the study needs the score of a random-init network or an always-release policy on the same levels. Add it next: one evaluation, about an hour.
+\item \textbf{The bridge hasn't been clicked in GD.} It was tested with the exact command line, but not through the real buttons.
+\end{itemize}
+\section*{5. Ideas for the future, ranked by expected value for the goal}
+\begin{enumerate}
+\item \textbf{Transfer as the headline experiment.} Measure attempts (or minutes) to learn an unseen level from 0\% with the legit per-level pipeline. Compare a start from the generalist with a start from random weights, on the 20 held-out levels. ``Pretraining on N levels makes a new level k× cheaper to learn'' is a clear, credible kind of generalisation evidence. It matches the goal of ``a few attempts'' better than one-shot sight-reading. The pieces exist (\texttt{-{}\allowbreak{}-{}\allowbreak{}legit}, campaign over a level list); it needs a level list mode on held-out levels and a fixed budget per level.
+\item \textbf{Add the untrained baseline} (Section 4.2) and \textbf{double the held-out set} to 40 levels, which buys statistical power cheaply.
+\item \textbf{More levels.} Restart the harvest on the laptop next to the study; it needs little GPU. Measure its yield here; on Windows it was about 3-11 min per level up to the harder tier. Generalisation in procedurally generated games needed hundreds to thousands of training levels (Cobbe et al., 2019; 2020). 62 is very small.
+\item \textbf{DAgger at scale, if c1/c2 help.} It is the principled fix for compounding errors, which is what the held-out failures look like (Ross et al., 2011). Every assisted run on a training level adds on-policy data.
+\item \textbf{Data augmentation}, to multiply 62 levels: jitter object positions and sizes slightly, drop decoration objects, shift y, mirror gravity sections with the matching flags.
+\item \textbf{Memory.} The \texttt{+history} archs exist in archbench, but acting doesn't build the history yet. Timing over several frames (speed changes, pulsing objects) may need it.
+\item \textbf{Failure taxonomy.} Every intervention in the \texttt{.\allowbreak{}jsonl} has a death tick. Label the object types near the death: spikes, orbs, pads, portals, speed changes, invisible or moving objects. That shows \emph{which skills} fail to transfer, and whether some deaths are unreadable on first sight, which no model can avoid.
+\item \textbf{Longer coverage.} Evaluate whole levels, or 120 s, once models need fewer interventions. Count stuck spots as a separate penalty.
+\end{enumerate}
+\section*{6. Feasibility: can we show that the model generalises?}
+\textbf{What ``generalisation'' can mean here, from weakest to strongest:}
+
+\begin{center}\small
+\begin{tabularx}{\linewidth}{XXX}
+\toprule
+\textbf{Claim} & \textbf{Evidence needed} & \textbf{Feasible?} \\
+\midrule
+A. The model learned \emph{something} transferable & Trained models beat an untrained baseline on held-out levels (int/min, paired CI excluding 0) & \textbf{Very likely, within days.} First looks already reach 2-17\% where an untrained net should die at the first obstacle. Needs the untrained baseline. \\
+B. More training levels → better on unseen levels & Downward trend T-n8 → T-n16 → T-n32 → T-all with paired CIs & \textbf{Plausible, not certain.} The offline curve was flat-ish (bal-acc 0.572 → 0.585 from 5 to 17 levels, Dec 7), and 62 levels may be too few to see a slope above the noise. If it's flat, that says data is the bottleneck. That is a result too, but not a positive one. \\
+C. Training on its own mistakes transfers & T-c1/T-c2 better than T-all on held-out levels & \textbf{Uncertain.} DAgger mostly fixes compounding errors on the \emph{training} distribution. Whether held-out levels gain depends on whether the errors are shared skills. \\
+D. A pretrained model learns a new level much faster & Attempts to beat held-out levels: generalist start vs scratch & \textbf{Feasible in about a week} with the existing pipeline (Section 5.1). It is the strongest claim within reach. \\
+E. Sight-read a new level in one or a few attempts & Beat unseen rated levels from 0\% greedily & \textbf{Not feasible near term}, see below. \\
+\bottomrule
+\end{tabularx}
+\end{center}
+\textbf{Why claim E is far away:} at 28 interventions/min the model makes a fatal mistake about every 2 s. To finish a 90-second level with even a 50\% chance, it would have to go about 130 s between fatal mistakes on average. That is a \textasciitilde{}60x reduction, compared with the 10-20\% differences this study can detect. Some GD content also can't be read on first sight (fake spikes, invisible blocks, triggers that move things off-screen), so one-attempt sight-reading of arbitrary rated levels is impossible even for a perfect reader. A fair target is one-shot sight-reading of \emph{easy} levels made of standard, visible objects, which is also what ``a new level someone just built'' means.
+
+\textbf{Statistical power of the study:} across the first 9 levels, E0's int/min has a standard deviation of about 14. If paired differences between two models vary by about 10 per level, then with 20 levels the 95\% CI half-width is about 2.1 × 10 / √20 ≈ 4.7 int/min, about 17\% of the baseline 28. Smaller effects won't show as significant. 40 held-out levels would bring this to about 12\%.
+
+\textbf{Bottom line:}
+
+\begin{itemize}
+\item Claim A is very likely within days.
+\item Claims B and C are a fair test, with an uncertain outcome. A null result would point to data volume.
+\item Claim D is the most convincing positive result in reach.
+\item Claim E should be presented as the long-term direction, not as an expected result of this phase.
+\end{itemize}
+\section{References}
+\begin{itemize}
+\item Cobbe, K., Klimov, O., Hesse, C., Kim, T., Schulman, J. (2019). Quantifying Generalization in Reinforcement Learning. ICML.
+\item Cobbe, K., Hesse, C., Hilton, J., Schulman, J. (2020). Leveraging Procedural Generation to Benchmark Reinforcement Learning. ICML.
+\item Ross, S., Gordon, G., Bagnell, J. A. (2011). A Reduction of Imitation Learning and Structured Prediction to No-Regret Online Learning. AISTATS.
+\end{itemize}
+
+\end{document}

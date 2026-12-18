@@ -136,6 +136,26 @@ def native_args(line: str, root: Path, grid: int, rhythm: float, threads: int) -
     return [str(root / "objrects.txt")] + out
 
 
+LEVELDP_MEM = os.environ.get("GDZERO_LEVELDP_MEM", "10G")
+
+
+def memory_capped(cmd: list[str]) -> list[str]:
+    """leveldp in its own systemd scope with a hard memory cap (Linux, when systemd-run works).
+    Its own budget (--memlimit, 6 GiB by default) is an estimate of the search structures, checked every
+    128 layers, without the trigger shadow (unless --memguardshadow) or the ladder-prefix saves (up to
+    1 GiB): it held 3.8 GB on Ecstasy when the machine ran out of memory on Dec 15. Over the cap the
+    kernel kills leveldp alone; we read that as a failed solve (rc -9), like a timeout. systemd-run
+    --scope execs the command, so p.kill() still reaches leveldp."""
+    import shutil
+    if os.name != "posix" or not shutil.which("systemd-run") or os.environ.get("GDZERO_NO_SCOPE"):
+        return cmd
+    slice_ = ["--slice=gdzero.slice"] if (Path.home() / ".config/systemd/user/gdzero.slice").exists() else []
+    # CPU weight (cgroup, default 100): the DP's threads yield to the experiments when the CPU is short
+    return ["systemd-run", "--user", "--scope", "--quiet", *slice_, "-p", f"MemoryMax={LEVELDP_MEM}",
+            "-p", "MemorySwapMax=0", "-p", f"CPUWeight={os.environ.get('GDZERO_LEVELDP_CPU_WEIGHT', '50')}",
+            "--"] + cmd
+
+
 def solve_native(lid: int, root: Path, minutes: float, grid: int, rhythm: float, threads: int, show) -> dict:
     """Export with their GD, solve with our fork's leveldp. {solved, end, seconds}."""
     if not LEVELDP.exists():
@@ -167,7 +187,7 @@ def solve_native(lid: int, root: Path, minutes: float, grid: int, rhythm: float,
         return dict(solved=0, end=end, seconds=round(time.time() - t0, 1))
     t1 = time.time()
     with open(root / "native.log", "w") as log:
-        p = subprocess.Popen(["nice", "-n", "10", str(LEVELDP)] + native_args(line, root, grid, rhythm, threads),
+        p = subprocess.Popen(memory_capped(["nice", "-n", "10", str(LEVELDP)]) + native_args(line, root, grid, rhythm, threads),
                              stdout=log, stderr=subprocess.STDOUT)
         while p.poll() is None:
             if time.time() - t0 > minutes * 60:
@@ -183,6 +203,44 @@ def solve_native(lid: int, root: Path, minutes: float, grid: int, rhythm: float,
         (root / f"solution_lv{lid}_dp.txt").write_text(plan.read_text())
     end = "level_complete (model)" if solved else ("timeout" if p.returncode and p.returncode < 0 else f"dp rc={p.returncode}")
     return dict(solved=int(solved), end=end, seconds=round(time.time() - t0, 1), solve_seconds=round(time.time() - t1, 1))
+
+
+# After a level is imported (or given up on), its solver folder is scratch: gdsolver starts every solve cold and
+# deletes its traces itself, and only the plan (solution_lv*_dp.txt) is read later (rescue). Dec 16: 302 GB of
+# such folders (two identical trigger traces per level, up to 11 GB each). Kept: the plan, the logs, small files.
+PRUNE_KEEP = {"result.txt", "native.log", "autorun.cfg", "native_plan.txt", "native_plan.txt.best", "gd.log"}
+PRUNE_SMALL = 64 * 1024
+
+
+def prune_level_dir(root: Path) -> int:
+    """Delete a finished level's solver scratch (files over 64 KB that aren't the plan or a log). Returns bytes freed."""
+    freed = 0
+    for f in root.iterdir() if root.is_dir() else ():
+        try:
+            if not f.is_file() or f.name in PRUNE_KEEP or f.name.startswith("solution_lv"):
+                continue
+            size = f.stat().st_size
+            if size > PRUNE_SMALL:
+                f.unlink()
+                freed += size
+        except OSError:
+            pass
+    return freed
+
+
+def prune_tree(root: Path, min_age_s: float = 3600) -> int:
+    """prune_level_dir on every level folder under root (runs/gdsolver/<run>/<id>/) untouched for min_age_s."""
+    freed, now = 0, time.time()
+    for d in sorted(root.glob("*/*/")):
+        if d.name == "levels" or not d.is_dir():
+            continue
+        try:
+            if any(now - f.stat().st_mtime < min_age_s for f in d.iterdir() if f.is_file()):
+                continue
+        except OSError:
+            continue
+        freed += prune_level_dir(d)
+    return freed
 
 
 def write_cfg(lid: int, root: Path, grid: int) -> None:

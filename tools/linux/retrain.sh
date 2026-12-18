@@ -26,7 +26,10 @@ from gdzero import sightread as s
 d = s.training_demos(Path('runs')); json.dump(sorted(d), open('$dir/levels.json', 'w'), indent=1)
 print(f'froze {len(d)} training levels')" 2>/dev/null
     fi
-    setsid nohup bash "$SELF" run "$out" "$target" "$chunk" >> "$dir/train.log" 2>&1 < /dev/null &
+    # own systemd unit gdzero-train-OUT (tools/linux/job.sh: capped, outside VS Code; memwatch stops
+    # gdzero-train-* first when memory runs low: sightread checkpoints every 10 min, so little is lost)
+    bash "$(dirname "$SELF")/job.sh" start "train-$out" "${GDZERO_TRAIN_MEM:-15G}" \
+        bash -c "exec bash '$SELF' run '$out' '$target' '$chunk' >> '$dir/train.log' 2>&1 < /dev/null"
     sleep 1; echo "training $out to $target steps (now $(steps_of)); log $dir/train.log"
     ;;
 run)

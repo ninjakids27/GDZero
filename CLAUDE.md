@@ -521,6 +521,19 @@ Newest last. Fake-game numbers come from `tools/experiment.sh` (8 min, one level
   archbench the card hit 11.7/12 GB and 100% utilisation and GD itself crawled (6-1,000
   decisions/s, "other"/visibility ~100%: GD renders on the same GPU). The watcher now keeps demos in
   RAM, trains in bf16 and uses 2 CPU threads (6.9 GB after the restart).
+- **Unseen-level skill vs training levels (Dec 16, `curve --offline/--track`, docs/results-generalization-2026-12-16.tex).**
+  Offline scoring (greedy per-decision vs exact runs) on the "fresh" set = 172 levels harvested after gen273 froze its
+  273 (unseen by every curve model; runs/curve/fresh.json): bal-acc n0 0.501, n10 0.580, n50@20.6k steps 0.633, n273@190k
+  0.635; n273 beats n10 on 154/13 levels (+0.055 [+0.048, +0.062]). GD first try on the 20 held-out: 2.1 / 2.3 / 2.7%.
+  Real, data-driven transfer, far from sight-reading. Open (running): does it saturate at ~50 levels or did long
+  training cost n273 skill? n273s = 273 levels from scratch at n50's 35k-step budget, tracked per checkpoint.
+  The transfer test (A generalist vs B random init) was stopped: at 130-430 decisions/s on heavy levels (heat-limited
+  laptop) 60 min per level ends every level censored and tied.
+  **Steps vs levels (14:15):** n273s (same 273 levels, from scratch) at 5k steps scores 0.660 on fresh vs n273@190k 0.631
+  (144/28 levels better); n50 peaks ~20k steps then declines (0.629 -> 0.616). Skill on unseen levels comes from the number
+  of levels; long training memorises. Use early stopping on the fresh set (`curve --track`) and harvest more levels. Laptop under full load: CPU 93 C at 2.5/4.9 GHz, dGPU
+  junction 97-98 C; training ~4 steps/s instead of 6.8. GD itself leaks (~0.45-1.2 GB/h per long-running GD):
+  memwatch recycles harvest/rescue GDs above 3 GB.
 - **Next ideas to test:** exact state save/restore in the mod (explore from just before
   the death instead of replaying the prefix: the remaining 98% of simulated decisions;
   also the basis for look-ahead search toward Cataclysm), backplay success measured greedily (sampling noise compounds over
@@ -529,6 +542,54 @@ Newest last. Fake-game numbers come from `tools/experiment.sh` (8 min, one level
   Cataclysm.
 
 ## Status / start of next session (updated Dec 12, ~20:30)
+
+- **Dec 16: start long jobs only through `tools/linux/job.sh start NAME CAP [--keep-children] CMD`** (own systemd
+  unit in `gdzero.slice`, all jobs capped at 26 GB together; `job.sh status`). Dec 15 23:02 the OOM killer took the
+  gen273 training (11.7 GB, demos in RAM) and systemd stopped VS Code's whole scope, where every job had been started:
+  VS Code closed, all jobs died. `harvest.sh start` / `retrain.sh start` use job.sh. `--keep-children` for jobs that
+  start GDs (all our GDs share one wineserver). `leveldp` runs in its own 10 GB scope (`gdsolve.memory_capped`).
+  `gdzero memwatch` (unit gdzero-memwatch): runs/memwatch.csv per minute, anonymous memory per unit (`--report`:
+  growth per hour = leak check); stops gdzero-train-* under 3 GB available. sightread memory-maps demo objects from
+  `runs/.demo-cache` (anon 11.7 -> 1.4 GB, same speed; give the unit cap room for the page cache or it thrashes)
+  and checkpoints model + optimizer every 10 min. Reports: `gdzero texreport X.md` -> .tex; curve/study/transfer
+  write .tex next to .md (the user reads LaTeX). **PDFs on the laptop:** `~/.local/bin/tectonic -X compile X.tex` (Tectonic 0.17,
+  no root; runs BibTeX itself; first use downloads packages). texreport makes paths breakable, wraps wide tables, keeps
+  hand-numbered headings. **Disk:** gdsolver writes two identical trigger traces per level (up to 11 GB each);
+  `tools/linux/compact-solver.sh` (lossless: drops the duplicate after cmp, zstd > 5 MB, skips folders touched < 1 h)
+  took runs/gdsolver 302 -> 64 GB Dec 16. Rerun it now and then (no timer installed). Since 16:43 solveharvest calls `gdsolve.prune_level_dir` after each
+  level (keeps the plan, logs and files < 64 KB; `gdsolve.prune_tree` sweeps old folders): 57 GB freed, ~0.5 MB/level.
+  **Rescue A/B** (`gdzero rescueab setup|run A|B|report`, runs/rescue-ab, nested so its demos don't enter training):
+  random timings vs the generalist as the frontier explorer on 23 rescued levels; question = does the model speed up
+  harvesting yet (Dec 11-12 the old generalist was on par with random timings per attempt).
+  **Test set (Dec 16, `levels/testset.json`):** the 172 fresh levels frozen, seeded split 132 `test` (report only) /
+  40 `val` (early stopping). `sightread.find_demos`/`training_demos` exclude them (and heldout/reserved) unless
+  `include_test=True` (only scoring, e.g. `curve.fresh_demos`). 323 trainable levels at the freeze; new harvests add more.
+  **autotrain (Dec 16, `gdzero autotrain [--status]`, job `train-generalist`):** every 50 new trainable levels a fresh
+  generalist on all of them, validated every 1,000 steps on the 40 val levels, stops after 6 evals without gain, keeps
+  the best; published to runs/generalist/generalist.pt only if val beats runs/generalist/val.json (old file kept as
+  generalist.before-roundN.pt); test score per round in runs/autotrain/rounds.csv + report.tex. Resumable.
+  Round 1 (324 levels): val 0.682 / test 0.689, published; round 2 (375): 0.671 / 0.677, not published.
+  **Closed-loop RL (Dec 17, `gdzero rl [--gd] [--status]`, `rl.py`, job `rl`, port 27997, dir runs/rl):** one shared
+  network from the published generalist plays training levels in its own GD (visits of 6 min, least-visited level first):
+  greedy first look from 0% per visit, then 4 s segments starting at random points of the level's exact run (GD replays the
+  prefix; 85% restart from v8 snapshots) or at 0%; reward +0.02/decision alive, -1 death, +1 win, survived segments
+  bootstrapped. PPO in a learner thread on the GPU + cloning anchor (bc-weight 0.5 on all training demos), value-only
+  warm-up for 3 updates, rejects updates that leave non-finite weights (a fake-game run from random init went NaN once
+  at lr 3e-4; not reproduced). Learner pauses while thermal.json GPU >= 92 C; the unit must NOT be named train-* (memwatch
+  would freeze a GD-connected process). Restarts its GD above 3 GB or on disconnect (180 s socket timeout). **Measure:**
+  held-out exam (20 levels of heldout.json, greedy from 0%) at start and every 120 min -> runs/rl/exams.csv; also
+  visits.csv (first looks), updates.csv. Fake-game check: random init, segment survival 5% -> 30-40% in 63 updates.
+  **Heat governor (memwatch `Thermal`, Dec 16):** every 10 s; GPU >= 93 C for 30 s -> `systemctl --user freeze` the
+  pure-training units (gdzero-train-*, curve-track; never GD-connected ones: 15 s reply limit), at once at >= 97 C,
+  thaw at <= 85 C for 60 s. CPU quota steps exist (`--quota-steps`) but are OFF: capped at 8 threads the Ryzen stayed at
+  96 C with cores boosting 2.5 -> 3.9 GHz (it holds its 95 C limit at any load); only the power limit / fans lower it.
+  State runs/thermal.json, events runs/memwatch-events.log; thaws (and removes a cap) on exit. GPU power cap needs root.
+  **Network outages (Dec 17):** the laptop woke from sleep before its network; solveharvest marked 3,082 levels tried in
+  2 s (download errors) and the rescue's ladder 3 levels "unavailable". Rows removed / reset (backups
+  `harvest.csv.bak-20261217-network`, `campaign.json.bak-20261217-network`). Now `solveharvest.network_error` waits and
+  retries the same level, the import waits while `netcheck.network_up()` is false, and train.py's ladder doesn't call a
+  failed download "unavailable" while `NetMonitor` (cached, background thread: never block GD) says the network is down. Session notes: `docs/notes-2026-12-16.md/.tex`.
+  `gdzero curve --offline`: every curve model scored on the held-out levels' exact runs (no GD).
 
 - **Dec 13 ~21:30 summary: `docs/report-2026-12-13-evening.md`** (software map, numbers, ranked future
   optimisations). Study gen1 finished: no model sight-reads; at a fixed 20k steps more levels didn't help

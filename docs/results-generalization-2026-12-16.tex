@@ -1,0 +1,154 @@
+\documentclass[11pt]{article}
+\usepackage[margin=2.2cm]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{longtable}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\usepackage[hidelinks]{hyperref}
+\usepackage{newunicodechar}
+\newunicodechar{→}{\ensuremath{\rightarrow}}
+\newunicodechar{←}{\ensuremath{\leftarrow}}
+\newunicodechar{≥}{\ensuremath{\geq}}
+\newunicodechar{≤}{\ensuremath{\leq}}
+\newunicodechar{×}{\ensuremath{\times}}
+\newunicodechar{±}{\ensuremath{\pm}}
+\newunicodechar{≈}{\ensuremath{\approx}}
+\newunicodechar{−}{\ensuremath{-}}
+\newunicodechar{µ}{\ensuremath{\mu}}
+\newunicodechar{…}{\ldots}
+\newunicodechar{ᵀ}{\ensuremath{^{T}}}
+\newunicodechar{√}{\ensuremath{\surd}}
+\newunicodechar{✓}{\ensuremath{\checkmark}}
+\usepackage{amssymb}
+\setlist{noitemsep,topsep=3pt}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{5pt}
+\renewcommand{\arraystretch}{1.15}
+\title{Results: the generalist's skill on unseen levels grows with the number of training levels (Dec 16 2026)}
+\author{GDZero}
+\date{\today}
+\begin{document}
+\maketitle
+
+\section{In one paragraph}
+We trained the same sight-reading transformer (0.84M parameters, no clock input, ``held'' flag zeroed) on nested sets of 0, 10 and 273 harvested levels (50 and 100 are training now) and scored it on levels \textbf{none of the models ever saw}. On 172 such levels, the network trained on 273 levels predicts the exact run's button better than the one trained on 10 levels on \textbf{154 levels and worse on 13} (balanced accuracy +0.055, 95\% CI [+0.048, +0.062]); against a random network it is better on 170 of 171. It also makes fewer mistakes than both. So the network learns something about Geometry Dash that carries over to new levels, and more levels make it carry over better. That is generalisation, measured on a large unseen set with tight intervals. \textbf{What it is not yet:} sight-reading. Played in GD from 0\%, the best model still dies in the first 1-13\% of every held-out level (mean 2.7\% vs 2.1\% for a random network): per-decision skill on new levels is real but far below what it takes to survive. \textbf{Afternoon update:} the same 273 levels trained from scratch for only 5,007 steps (n273s) do better still on the unseen levels (0.660 vs 0.631, better on 144 of 172 levels): the skill comes from the number of levels, and long training erodes it (see ``Steps vs levels'').
+
+\section{Setup}
+\begin{itemize}
+\item \textbf{Models} (\texttt{gdzero curve}, \texttt{trainer/\allowbreak{}gdzero/\allowbreak{}curve.\allowbreak{}py}): \texttt{n0} random init; \texttt{n10} 10 levels, 20,000 steps; \texttt{n50} 50 levels, 35,000 steps and \texttt{n100} 100 levels, 70,000 steps (training today); \texttt{n273} = gen273, 273 levels, 190,000 steps. The sets are nested (10 in 50 in 100 in 273, fixed seed). Same architecture and training recipe (\texttt{sightread}, AdamW 3e-4, batch 512, levels weighted equally). One training seed per size.
+\item \textbf{Unseen levels, two sets:}
+\begin{itemize}
+\item \emph{held-out}: the 20 exam levels in \texttt{levels/\allowbreak{}heldout.\allowbreak{}json} (2 per tier, chosen Dec 11, excluded from every training set). Exact runs exist for 9 of them (made today for the transfer test: solver + rescue).
+\item \emph{fresh}: \textbf{172 levels} harvested after gen273's level list was frozen (Dec 15 17:13). No curve model trained on them (n10/n50/n100 are subsets of gen273's 273). Frozen in \texttt{runs/\allowbreak{}curve/\allowbreak{}fresh.\allowbreak{}json}. They come from the same harvest pipeline as the training levels, i.e. the same distribution, which is what a fair test needs.
+\end{itemize}
+\item \textbf{Metrics:}
+\begin{itemize}
+\item \emph{offline} (\texttt{curve -{}\allowbreak{}-{}\allowbreak{}offline}): the model's greedy press/release on every decision of an exact winning run, compared with the run's input. Balanced accuracy (mean of press and release recall; 0.5 = chance), press-start F1 (within +-2 decisions), mistakes per 10 s (missed or extra press starts). Clean labels: presses that provably do nothing removed (\texttt{clean.\allowbreak{}py}). Paired by level; 95\% bootstrap CIs (10,000 resamples) over levels.
+\item \emph{first try in GD} (\texttt{exam}): one greedy attempt from 0\% on each of the 20 held-out levels; \% reached.
+\end{itemize}
+\end{itemize}
+\section{Results}
+\subsection{Fresh set: 172 unseen levels (offline)}
+\begin{center}\small
+\begin{longtable}{lrrrrr}
+\toprule
+\textbf{model} & \textbf{training levels} & \textbf{steps} & \textbf{bal. acc} & \textbf{press-start F1} & \textbf{mistakes / 10 s} \\
+\midrule
+n0 & 0 & 0 & 0.501 & 0.005 & 33.0 \\
+n10 & 10 & 20,000 & 0.580 & 0.363 & 35.4 \\
+n273 & 273 & 190,000 & \textbf{0.635} & \textbf{0.441} & \textbf{28.6} \\
+\bottomrule
+\end{longtable}
+\end{center}
+\begin{center}\small
+\begin{tabularx}{\linewidth}{lllXll}
+\toprule
+\textbf{comparison} & \textbf{bal. acc diff} & \textbf{95\% CI} & \textbf{levels better / worse} & \textbf{mistakes / 10 s diff} & \textbf{95\% CI} \\
+\midrule
+n10 vs n0 & +0.080 & [+0.072, +0.087] & 167 / 3 & +2.3 & [+1.6, +3.1] \\
+n273 vs n0 & +0.135 & [+0.127, +0.142] & 170 / 1 & -4.4 & [-5.2, -3.6] \\
+n273 vs n10 & +0.055 & [+0.048, +0.062] & 154 / 13 & -6.7 & [-7.4, -6.1] \\
+\bottomrule
+\end{tabularx}
+\end{center}
+n10 already presses near the right places (F1 0.36) but adds wrong presses (more mistakes than never pressing); n273 is better on both counts. A two-sided sign test on 154 vs 13 levels: p \textless{} 1e-30.
+
+\subsection{Held-out exam levels: 9 exact runs (offline)}
+\begin{center}\small
+\begin{longtable}{lrrr}
+\toprule
+\textbf{model} & \textbf{bal. acc} & \textbf{press-start F1} & \textbf{mistakes / 10 s} \\
+\midrule
+n0 & 0.501 & 0.011 & 32.2 \\
+n10 & 0.555 & 0.358 & 31.6 \\
+n273 & 0.598 & 0.338 & 30.6 \\
+\bottomrule
+\end{longtable}
+\end{center}
+n273 vs n10: +0.043 [+0.011, +0.070], better on 8 of 9. Same direction as the fresh set, with wide intervals (9 levels).
+
+\subsection{First try in GD: 20 held-out levels}
+\begin{center}\small
+\begin{longtable}{lrrrr}
+\toprule
+\textbf{model} & \textbf{mean \%} & \textbf{median \%} & \textbf{levels \textgreater{}= 5\%} & \textbf{best} \\
+\midrule
+n0 & 2.1 & 1.3 & 1/20 & 12.5 \\
+n10 & 2.3 & 1.7 & 1/20 & 12.5 \\
+n273 & 2.7 & 1.7 & 3/20 & 12.9 \\
+\bottomrule
+\end{longtable}
+\end{center}
+n273 vs n0: +0.7 points [+0.2, +1.3], 6 levels better / 0 worse / 14 equal (sign test p = 0.03). Where it is better it clears one or two more obstacles (werd 2.2 -\textgreater{} 7.9\%, Awe 2.7 -\textgreater{} 5.7\%). Most levels end at the same first obstacle for every model.
+
+\subsection{Steps vs levels}
+The confound in the table above: n273 also trained longer (190k vs 20k steps). To separate the two, n273s trains on the same 273 levels \textbf{from scratch} with n50's budget (35k steps), and the tracker (\texttt{curve -{}\allowbreak{}-{}\allowbreak{}track}) scores every checkpoint of n50 and n273s on both unseen sets. Mean balanced accuracy, raw labels (14:50):
+
+\begin{center}\small
+\begin{longtable}{lrrrrr}
+\toprule
+\textbf{model} & \textbf{levels} & \textbf{steps} & \textbf{fresh (172)} & \textbf{mistakes/10s} & \textbf{held-out runs (9)} \\
+\midrule
+n0 & 0 & 0 & 0.501 & 35.3 & 0.501 \\
+n10 & 10 & 20,000 & 0.576 & 37.2 & 0.549 \\
+n50 & 50 & 4,222 &  &  & 0.595 \\
+n50 & 50 & 20,596 & 0.629 & 31.1 & 0.600 \\
+n50 & 50 & 26,687 & 0.616 & 32.2 & 0.587 \\
+n50 & 50 & 33,743 & 0.615 & 33.1 & 0.581 \\
+n273 & 273 & 190,000 & 0.631 & 30.5 & 0.592 \\
+\textbf{n273s} & 273 & \textbf{1,738} & 0.642 & 26.9 & 0.602 \\
+\textbf{n273s} & 273 & \textbf{5,007} & 0.660 & 26.2 & 0.624 \\
+\textbf{n273s} & 273 & \textbf{8,111} & \textbf{0.670} & \textbf{26.1} & \textbf{0.630} \\
+n273s & 273 & 11,181 & 0.660 & 26.2 & 0.625 \\
+\bottomrule
+\end{longtable}
+\end{center}
+Paired over the 172 fresh levels (bootstrap 95\% CI): \textbf{n273s at 5,007 steps beats n273 at 190,000 steps by +0.029 [+0.025, +0.034], on 144 levels vs 28}; it beats n50 at its best checkpoint by +0.032 [+0.026, +0.038] (138 vs 34). At its best checkpoint so far (8,111 steps) the gap to n273@190k is +0.039 [+0.034, +0.043], \textbf{156 levels better vs 16}. Two findings:
+
+\begin{enumerate}
+\item \textbf{Skill on unseen levels comes from the number of levels, not from training steps.} With 273 levels, 5k steps beat 190k. At equal steps, more levels win.
+\item \textbf{Long training hurts it.} n50 peaks around 20k steps and then declines on unseen levels (0.629 -\textgreater{} 0.616 by 26.7k) while its training accuracy keeps rising: it memorises the training levels. n273 after 190k steps is below n273s after 5k; n273s itself peaks near 8k steps (0.670, then 0.660 at 11k). The old generalists were overtrained.
+\end{enumerate}
+Practical consequence: train on many levels with early stopping on the fresh set (scored per checkpoint), and put compute into harvesting levels rather than longer training. n273s keeps training to 35k steps; the tracker will show where its peak is (\texttt{runs/\allowbreak{}curve/\allowbreak{}fresh\_\allowbreak{}vs\_\allowbreak{}steps.\allowbreak{}csv}).
+
+\section{What this does not show}
+\begin{itemize}
+\item \textbf{Not sight-reading.} Per-decision accuracy of 0.6 is far from the \textasciitilde{}0.99+ needed to survive hundreds of decisions; the GD first try barely moves (2.1 -\textgreater{} 2.7\%).
+\item \textbf{One seed per size.} The fresh-set intervals are over levels, not over training runs.
+\item \textbf{The transfer test} (does the generalist make a new level faster to \emph{learn}?) was stopped after two levels: both arms (generalist vs random init) ended identically at the 60-minute limit, because GD runs a heavy level at only 130-430 decisions/s on this laptop under full load. No conclusion either way; see the session notes.
+\end{itemize}
+\section{Next}
+\begin{enumerate}
+\item n50 and n100 finish today: the full curve 0 / 10 / 50 / 100 / 273 on the fresh set, and its shape against steps (\texttt{runs/\allowbreak{}curve/\allowbreak{}report.\allowbreak{}tex}).
+\item Skill on unseen levels peaks early in steps (see above): train on many more levels for fewer steps (the harvest has 55,000 rated levels catalogued), with early stopping on the fresh set. Then retake the GD exam with the early-stopped n273s checkpoint: the first-try test the current exam numbers come from used overtrained models.
+\item Closed-loop correction (DAgger-style, \texttt{assist -{}\allowbreak{}-{}\allowbreak{}collect}) for the error compounding that keeps first-try \% low even when per-decision accuracy rises.
+\end{enumerate}
+Data: \texttt{runs/\allowbreak{}curve/\allowbreak{}offline.\allowbreak{}csv} (held-out), \texttt{runs/\allowbreak{}curve/\allowbreak{}offline\_\allowbreak{}fresh.\allowbreak{}csv} (fresh), \texttt{runs/\allowbreak{}curve/\allowbreak{}exams.\allowbreak{}csv}, \texttt{runs/\allowbreak{}curve/\allowbreak{}*\_\allowbreak{}vs\_\allowbreak{}steps.\allowbreak{}csv}; reproduce with \texttt{python -{}\allowbreak{}m gdzero curve -{}\allowbreak{}-{}\allowbreak{}offline} and \texttt{-{}\allowbreak{}-{}\allowbreak{}report}.
+
+
+\end{document}

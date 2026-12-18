@@ -1,0 +1,162 @@
+\documentclass[11pt]{article}
+\usepackage[margin=2.2cm]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{longtable}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\usepackage[hidelinks]{hyperref}
+\usepackage{newunicodechar}
+\newunicodechar{→}{\ensuremath{\rightarrow}}
+\newunicodechar{←}{\ensuremath{\leftarrow}}
+\newunicodechar{≥}{\ensuremath{\geq}}
+\newunicodechar{≤}{\ensuremath{\leq}}
+\newunicodechar{×}{\ensuremath{\times}}
+\newunicodechar{±}{\ensuremath{\pm}}
+\newunicodechar{≈}{\ensuremath{\approx}}
+\newunicodechar{−}{\ensuremath{-}}
+\newunicodechar{µ}{\ensuremath{\mu}}
+\newunicodechar{…}{\ldots}
+\newunicodechar{ᵀ}{\ensuremath{^{T}}}
+\newunicodechar{√}{\ensuremath{\surd}}
+\newunicodechar{✓}{\ensuremath{\checkmark}}
+\usepackage{amssymb}
+\setlist{noitemsep,topsep=3pt}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{5pt}
+\renewcommand{\arraystretch}{1.15}
+\title{GDZero: state of the project, Dec 13 2026 (evening)}
+\author{GDZero}
+\date{\today}
+\begin{document}
+\maketitle
+
+\section{The goal}
+One network that \textbf{sight-reads Geometry Dash levels it has never seen}: plays them greedily from 0\%, with no clock input and no level-specific memory. Cataclysm is the long-term target and is reserved (\texttt{levels/\allowbreak{}reserved.\allowbreak{}json}): no model may train on it. The measure is the held-out exam on the 20 levels in \texttt{levels/\allowbreak{}heldout.\allowbreak{}json}.
+
+The plan to get there: collect exact runs of many rated levels (the dataset), train one transformer on all of them (the generalist), and correct its own mistakes in the real game (closed-loop / DAgger-style training).
+
+\section{The software, in one page}
+\begin{center}\small
+\begin{tabularx}{\linewidth}{XX}
+\toprule
+\textbf{Part} & \textbf{What it does} \\
+\midrule
+Geode mod (\texttt{src/\allowbreak{}}, C++) & Runs GD in lockstep with the trainer: per-tick observations, instant resets, deterministic randomness, replay of known input prefixes without round trips, save/restore snapshots. Built on Windows; under Proton on the laptop. \\
+Trainer (\texttt{trainer/\allowbreak{}gdzero/\allowbreak{}}, Python + PyTorch) & PPO, frontier search (go-explore in normal mode), cloning + backplay, exams, ladders of rated levels, harvest mode. \\
+Search (\texttt{search.\allowbreak{}py}) & Keeps the farthest real run from 0\% per level and rewinds 0.2-8 s before its death with random timings, mutations, the policy or the sight-reader. GD is deterministic, so the first win is an exact 0-100\% run. \\
+Solver harvest (\texttt{solveharvest.\allowbreak{}py}, new) & Our fork of gdsolver (an MIT-licensed reachability DP over its own model of GD physics) solves each level outside the game in seconds to minutes. Our GD replays the plan on our 4-tick grid; a win is recorded as a demo. \\
+Rescue (\texttt{rescue.\allowbreak{}py}, new) & When a solver plan dies late, the part before the death is real. It becomes the frontier, and our search finishes the level in GD. \\
+Sight-reader (\texttt{sightread.\allowbreak{}py}) & Transformer (0.84M parameters) over the player and nearby objects, trained on every demo except the held-out and reserved levels. \\
+Evaluation & \texttt{exam} (greedy \% on held-out levels) and \texttt{assist} (interventions per minute: how often search must fix the model in the first 60 s). \\
+Study (\texttt{study.\allowbreak{}py}) & Unattended experiment scheduler (training jobs + GD evaluations, ETA, kill switch). \\
+Click rhythm (\texttt{rhythm.\allowbreak{}py} + the DP fork) & A soft preference for \textasciitilde{}4.5 presses/s in both search and solver, not a hard cap. Solver demos: median 3.2 presses/s. \\
+\bottomrule
+\end{tabularx}
+\end{center}
+Data flow: rated level → solver plan → replay in our GD (→ rescue if it dies late) → verified demo → generalist training → held-out evaluation.
+
+\section{Where things stand (numbers as of \textasciitilde{}21:30)}
+\subsection{Dataset: 216 training levels (was 62 at noon)}
+The solver harvest has tried 269 levels and kept 139 (52\%). Yield is about 40-45 demos per hour, up from 18/h this afternoon. ETA for the whole queue: Mon \textasciitilde{}04:00.
+
+\begin{center}\small
+\begin{longtable}{lr}
+\toprule
+\textbf{Tier} & \textbf{Demos / tried} \\
+\midrule
+easy & 17/28 \\
+normal & 17/28 \\
+hard & 19/28 \\
+harder & 16/27 \\
+insane & 13/27 \\
+easy demon & 16/27 \\
+medium demon & 11/27 \\
+hard demon & 13/26 \\
+insane demon & 8/26 \\
+extreme demon & 9/25 \\
+\bottomrule
+\end{longtable}
+\end{center}
+Demons are nearly as easy for the solver as easy levels: Cataclysm, Sonic Wave, Nine Circles and Jawbreaker all became demos; only insane and extreme demons drop to about a third. The old in-game search harvested 0 insane levels in 330 min.
+
+Failed imports by where the plan dies: 27 before 10\%, 29 at 10-50\%, 63 at 50\% or later.
+
+\textbf{Rescue: 15 of the first 17 late failures became demos}, most in 0.1-3.5 min of search (Promises 76\% → 100\%, fernanfloo 97\% → 100\%). 2 ran out of time (Whirlwind, Aquarius). This adds about 25\% on top of the solver's yield.
+
+\subsection{Generalisation study (gen1, finished 21:23)}
+Six models, each evaluated on the 20 held-out levels (interventions per minute, lower = better):
+
+\begin{center}\small
+\begin{longtable}{lll}
+\toprule
+\textbf{Model} & \textbf{Trained on} & \textbf{Interventions/min} \\
+\midrule
+E0 (Windows generalist) & 53 levels, 52k steps & \textbf{36.9} \\
+T-n8 & 8 levels, 20k steps & 45.1 \\
+T-n16 & 16 levels, 20k steps & 40.3 \\
+T-n32 & 32 levels, 20k steps & 45.8 \\
+T-all & 62 levels, 20k steps & 51.2 \\
+T-c1 & 62 levels + 1 DAgger round & 47.2 \\
+\bottomrule
+\end{longtable}
+\end{center}
+What it says:
+
+\begin{itemize}
+\item \textbf{No model sight-reads yet.} None passes a single held-out level without help, and first-look scores are 2-3\%.
+\item \textbf{More levels did not help at a fixed 20k steps.} T-all was worse than T-n32. The likely cause is under-training rather than ``data doesn't matter'': with the same number of steps, more levels means fewer passes over each one. E0 had 2.6x the steps and is the best. The next study must scale steps with data.
+\item \textbf{One DAgger round helped a little} (-4.0 int/min against T-all; the 95\% interval still includes 0).
+\end{itemize}
+\section{Speedups made today}
+\begin{center}\small
+\begin{tabularx}{\linewidth}{XX}
+\toprule
+\textbf{Change} & \textbf{Effect} \\
+\midrule
+Native solving: the DP runs on Linux, the solver GD only exports the level & Stereo Madness solved in 6 s (75 s inside GD). \\
+Press-grid phase in the fork (\texttt{-{}\allowbreak{}-{}\allowbreak{}gridpressphase 0}) & Plans land on our 4-tick grid, so most import on the first replay (was 0 of 9). \\
+Rhythm cost inside the DP (\texttt{-{}\allowbreak{}-{}\allowbreak{}rhythm 32}) & Presses/s from 9.75 to \textasciitilde{}3. \\
+Import gives up after 8 replays without progress (was always 150) & Failed imports had taken 69\% of the harvest's time; yield 18 → 35/h. \\
+Solve cap 10 → 2 min, solver runs 6 levels ahead & Solves over 1 min gave 8 demos from 33 levels; yield 35 → \textasciitilde{}45/h. \\
+Rescue & +15 demos from the first 17 late failures. \\
+Transformer layer written out + fp16 on RDNA2 & Training 5.4 → 7.6 steps/s. \\
+One demo per level ID, reserved goal levels & Correctness fixes (Back On Track counted twice; Cataclysm was about to be trained on). \\
+\bottomrule
+\end{tabularx}
+\end{center}
+\section{Future optimisations, ranked by expected payoff}
+\subsection{A. Getting to sight-reading (the goal)}
+\begin{enumerate}
+\item \textbf{Retrain the generalist on all 216+ levels with steps scaled to data} (e.g. 100-150k steps), then run the held-out exam and the assist eval. This is the experiment the study was missing. Cost: hours of GPU, no GDs.
+\item \textbf{Use the solver as a DAgger teacher.} \texttt{leveldp -{}\allowbreak{}-{}\allowbreak{}start} accepts a start state. Given the state where the model went wrong, the DP can give the correct continuation in seconds, outside the game. That would make expert labels far cheaper than the current in-GD intervention search, so we could run many correction rounds instead of one.
+\item \textbf{Train on solver demos only versus mixed.} Solver runs have one consistent style (rhythm-shaped, on-grid); random-search runs contain presses that don't matter (29.5\% of press starts). Cleaner, more consistent labels may be easier to generalise from, even though cleaning alone did not help in archbench.
+\item \textbf{Frame history or memory in the model.} It has no clock and no memory now; timing within a jump is unobservable. The \texttt{+history} archbench variants were never run.
+\end{enumerate}
+\subsection{B. Harvest throughput}
+\begin{enumerate}
+\item \textbf{Rescue the early failures too.} There are 56 failures at 0-50\%. Frontier search from 0-50\% costs more than from 80\%, but our old harvest beat easy-harder levels in 3-11 min. Run the rescue with \texttt{-{}\allowbreak{}-{}\allowbreak{}min-{}\allowbreak{}pct 20} once the late queue is empty.
+\item \textbf{Run more rescue GDs.} The CPU is \textasciitilde{}80\% idle during the harvest; each rescue GD + trainer uses about 2 cores.
+\item \textbf{Find and fix the solver's physics mismatches.} Log the object types near each place a plan dies; recurring ones point to gaps in gdsolver's model. Fixes in the fork raise the import rate where it's lowest (insane demons 8/26), and they could go upstream.
+\item \textbf{Export the next level while the DP solves} (the export is \textasciitilde{}17\% of solve time), or run a second solver GD with its own prefix.
+\item \textbf{Cache downloads and plans.} Rescue and re-solves fetch the same levels again.
+\end{enumerate}
+\subsection{C. Evaluation and infrastructure}
+\begin{enumerate}
+\item A cheaper eval: the assist eval takes \textasciitilde{}1 h per model with 4 GDs; the greedy \texttt{exam} (first look) takes \textasciitilde{}15 min and is enough to rank models coarsely.
+\item Laptop housekeeping: \texttt{sudo pacman -{}\allowbreak{}Syu} (a partial upgrade broke clang and the system cmake), GitHub sign-in (\texttt{gh auth login}) so main can be pushed.
+\item Commit regularly; today's work is uncommitted.
+\end{enumerate}
+\section{What is running now}
+\begin{itemize}
+\item \textbf{Solver harvest} (\texttt{runs/\allowbreak{}solver-{}\allowbreak{}harvest}): solver GD + our GD on port 27990 + DP at low priority. ETA Mon \textasciitilde{}04:00.
+\item \textbf{Rescue} (\texttt{runs/\allowbreak{}solver-{}\allowbreak{}rescue}): one GD on port 27991 + one trainer, 5 levels left in its queue; it picks up new late failures while the harvest runs.
+\item Progress for both: \texttt{gdzero progress} or the \emph{GDZero Harvest: Progress} icon. Stop both: the \emph{GDZero Harvest: STOP} icon or \texttt{tools/\allowbreak{}linux/\allowbreak{}harvest.\allowbreak{}sh stop}.
+\item The study is finished; its 4 GDs are closed.
+\end{itemize}
+
+\end{document}

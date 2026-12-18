@@ -216,6 +216,11 @@ def report(runs: Path, folder: Path) -> None:
                       f"{'The interval excludes 0.' if hi < 0 or lo > 0 else 'The interval includes 0: not conclusive.'}"]
     text = "\n".join(lines) + "\n"
     (folder / "report.md").write_text(text)
+    try:  # LaTeX version (the user reads .tex, Dec 16); never let it break the report
+        from .texreport import write_tex
+        write_tex(text, folder / "report.md")
+    except Exception as e:
+        print(f"[report] .tex not written: {e}", flush=True)
     print(text, flush=True)
 
 

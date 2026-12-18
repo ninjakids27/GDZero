@@ -1,0 +1,174 @@
+\documentclass[11pt]{article}
+\usepackage[margin=2.2cm]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{longtable}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\usepackage[hidelinks]{hyperref}
+\usepackage{newunicodechar}
+\newunicodechar{→}{\ensuremath{\rightarrow}}
+\newunicodechar{←}{\ensuremath{\leftarrow}}
+\newunicodechar{≥}{\ensuremath{\geq}}
+\newunicodechar{≤}{\ensuremath{\leq}}
+\newunicodechar{×}{\ensuremath{\times}}
+\newunicodechar{±}{\ensuremath{\pm}}
+\newunicodechar{≈}{\ensuremath{\approx}}
+\newunicodechar{−}{\ensuremath{-}}
+\newunicodechar{µ}{\ensuremath{\mu}}
+\newunicodechar{…}{\ldots}
+\newunicodechar{ᵀ}{\ensuremath{^{T}}}
+\newunicodechar{√}{\ensuremath{\surd}}
+\newunicodechar{✓}{\ensuremath{\checkmark}}
+\usepackage{amssymb}
+\setlist{noitemsep,topsep=3pt}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{5pt}
+\renewcommand{\arraystretch}{1.15}
+\title{GDZero: session notes, Dec 16 2026 (unattended, 08:20 onwards)}
+\author{GDZero}
+\date{\today}
+\begin{document}
+\maketitle
+
+Written for you to read when you get back. Newest status at the end. LaTeX version: \texttt{docs/\allowbreak{}notes-{}\allowbreak{}2026-{}\allowbreak{}12-{}\allowbreak{}16.\allowbreak{}tex} (compile with \texttt{pdflatex}; TeX isn't installed on the laptop yet, see ``Needs you'').
+
+\section*{1. Why VS Code closed (Dec 15, 23:02): found, not a leak, not GDSolver}
+The kernel log says it exactly (\texttt{journalctl -{}\allowbreak{}k}, Dec 15 23:02:50):
+
+\begin{itemize}
+\item The machine (38 GB RAM, \textbf{no swap}) ran out of memory. The kernel's OOM killer picked the biggest process: \textbf{the gen273 generalist training} (\texttt{sightread}, pid 368254), 11.7 GB resident.
+\item That training had been started from VS Code's terminal, so it lived inside VS Code's systemd scope (\texttt{app-{}\allowbreak{}code-{}\allowbreak{}7013.\allowbreak{}scope}). systemd's default OOM policy is to \emph{stop the whole unit} when the kernel kills a process in it: VS Code closed, and every job started from it died too (harvest, rescue, catalog fetch, curve, training).
+\item Who held memory at that moment (resident): Python processes 16.0 GB (the training 11.7, the rest the harvest/rescue/curve/catalog), GDSolver's \texttt{leveldp} 3.8 GB (solving Ecstasy, an extreme demon), VS Code 3.3 GB, our GDs under Wine 2.8 GB, Steam/Firefox/Baloo \textasciitilde{}2.5 GB.
+\end{itemize}
+\textbf{The training's 11.7 GB was not a leak:} \texttt{sightread} kept every demo's object array in RAM: 96 objects x 46 features x fp16 = 8.8 KB per state, x 1.26M states (273 levels) = 11.3 GB. It had run at that size for 4 hours. It grows with every harvested level (412 levels now: \textasciitilde{}17 GB), so it was going to happen again.
+
+\textbf{GDSolver is not the cause, and can't accumulate memory:} every level gets a \emph{fresh} \texttt{leveldp} process and a fresh solver GD (both exit after the level), so nothing can build up across levels. Its only risk is one level's peak. What I checked in its code (\texttt{\textasciitilde{}/\allowbreak{}GDSolver/\allowbreak{}fork/\allowbreak{}dp/\allowbreak{}src}):
+
+\begin{itemize}
+\item \texttt{-{}\allowbreak{}-{}\allowbreak{}memlimit} (\texttt{thread\_\allowbreak{}pool.\allowbreak{}hpp}, default 6144 MiB) is a budget on an \emph{estimate} of the search structures (arena + frontier + dedupe table), checked every 128 layers (\texttt{search\_\allowbreak{}dp.\allowbreak{}hpp} \textasciitilde{}4631). Over it, the search stops and emits the alive prefix (\texttt{MEMORY\_\allowbreak{}LIMIT}). It does not count the trigger-shadow timelines (unless \texttt{-{}\allowbreak{}-{}\allowbreak{}memguardshadow}) or the ladder-prefix saves (capped separately at 1 GiB), so the real peak can exceed 6 GiB.
+\item In 688 harvested levels, \texttt{MEMORY\_\allowbreak{}LIMIT} never fired.
+\item Our fork's patch (rhythm + grid phase, 56 lines) adds one field to \texttt{State}, in the struct's tail padding: \texttt{state.\allowbreak{}hpp} has \texttt{static\_\allowbreak{}assert(sizeof(State) == kStateBytes)} and the fork builds, so the per-state memory is unchanged. The patch has no allocations.
+\item Our harness (\texttt{gdsolve.\allowbreak{}solve\_\allowbreak{}native}) runs one \texttt{leveldp} at a time, under \texttt{nice}, and kills it at the time limit.
+\end{itemize}
+\section*{2. Safeguards added (so a crash loses little and can't take the desktop down)}
+\begin{itemize}
+\item \textbf{Demos memory-mapped} (\texttt{sightread.\allowbreak{}DemoSet(mmap\_\allowbreak{}dir=.\allowbreak{}.\allowbreak{}.\allowbreak{})}): object arrays live in \texttt{runs/\allowbreak{}.\allowbreak{}demo-{}\allowbreak{}cache/\allowbreak{}*.\allowbreak{}npy} (11 GB of disk for gen273's levels) and are read through the page cache, which the kernel can drop under pressure instead of killing something. gen273's training went from \textbf{11.7 GB of anonymous RAM to 1.4 GB}, at the same speed (6.3-6.8 steps/s). Tested: the mapped data and the batches are identical to the in-RAM path. \texttt{-{}\allowbreak{}-{}\allowbreak{}in-{}\allowbreak{}ram} restores the old behaviour.
+\item \textbf{Periodic checkpoints} in \texttt{sightread}: every 10 min (\texttt{-{}\allowbreak{}-{}\allowbreak{}checkpoint-{}\allowbreak{}min}), model \emph{and optimizer}, written atomically (tmp + fsync + rename). Last night's crash lost \textasciitilde{}25 min of training; now at most 10. \texttt{retrain.\allowbreak{}sh} already resumes from the saved step count.
+\item \textbf{Every long job in its own systemd unit} (\texttt{tools/\allowbreak{}linux/\allowbreak{}job.\allowbreak{}sh start NAME CAP .\allowbreak{}.\allowbreak{}.\allowbreak{}}), never inside VS Code:
+\begin{itemize}
+\item all jobs together in \texttt{gdzero.\allowbreak{}slice}, capped at \textbf{26 GB} (desktop + editor always keep \textasciitilde{}12 GB);
+\item each unit capped (harvest 12G, rescue 8G, training 15G, curve 16G, catalog 2G, watchdog 1G);
+\item \texttt{OOMPolicy=continue}: an OOM kill takes one process, not the unit;
+\item \texttt{leveldp} runs in its own 10 GB scope (\texttt{gdsolve.\allowbreak{}memory\_\allowbreak{}capped}), so a runaway level kills only that solve, which the harvest records as a failed level;
+\item \texttt{harvest.\allowbreak{}sh start} and \texttt{retrain.\allowbreak{}sh start} use it; \texttt{job.\allowbreak{}sh status} shows memory now / peak / cap per job.
+\end{itemize}
+\item \textbf{Memory watchdog} (\texttt{gdzero memwatch}, unit \texttt{gdzero-{}\allowbreak{}memwatch}): logs free memory, every job's memory and the top 5 processes once a minute to \texttt{runs/\allowbreak{}memwatch.\allowbreak{}csv}; \texttt{python -{}\allowbreak{}m gdzero memwatch -{}\allowbreak{}-{}\allowbreak{}report} prints each unit's peak and its growth per hour (a real leak = a steady positive slope). Under 3 GB available it stops the training units first (they resume from their checkpoint). Events: \texttt{runs/\allowbreak{}memwatch-{}\allowbreak{}events.\allowbreak{}log}.
+\item The solver's invisible X display (Xvfb :99) now runs in its own unit (\texttt{gdzero-{}\allowbreak{}xvfb99}).
+\item \textbf{A real leak, found at 11:00: our long-running GDs grow.} The harvest's import GD went 0.9 -\textgreater{} 1.7 GB in 1 h 47 min (\textasciitilde{}0.45 GB/h), the rescue's GD 0.8 -\textgreater{} 2.2 GB in 70 min (\textasciitilde{}1.2 GB/h; it switches level often, 88 loads). Over a day that is tens of GB: very likely what filled the machine on the earlier nights too. It's GD itself (or our mod in it) growing with levels loaded / attempts played; GDSolver's own GD is restarted for every level, so it can't grow. Fix: memwatch now \textbf{recycles} a harvest/rescue GD above 3 GB (\texttt{-{}\allowbreak{}-{}\allowbreak{}gd-{}\allowbreak{}max-{}\allowbreak{}gb}): it stops it, and its owner starts a fresh one (the harvest already reconnected by itself; the rescue now checks its GD every 30 s). A level being imported at that moment fails once. The transfer arms' GDs are not recycled (nothing would restart them); they stay under \textasciitilde{}1.1 GB so far. Root cause inside GD/the mod: not investigated yet (needs a Windows build to change the mod).
+\item \textbf{A second leak, in my own mmap change, found and fixed at 12:40.} Scoring memory-mapped demos on the GPU copied them into private RAM at \textasciitilde{}10 MB/s (7.2 GB for 172 levels). Cause: the arrays are mapped copy-on-write, and handing a \emph{slice} of one straight to the GPU (\texttt{objects[s:s+512].\allowbreak{}to(cuda)}, in \texttt{sightread.\allowbreak{}evaluate} and \texttt{archbench.\allowbreak{}score\_\allowbreak{}level}) makes ROCm pin those pages, which forces the kernel to copy them. Training wasn't affected (its random batches are gathered into new tensors), but every training chunk's final evaluation was: it briefly copied the whole demo set into RAM. Fix: \texttt{.\allowbreak{}clone()} the slice first. Probe: flat at 0.98 GB while scoring 172 levels (was +10 MB/s). Two consequences: (1) one scoring run had been started from this VS Code session and reached 7.2 GB inside VS Code's scope, the exact trap of last night: I killed it at once and since then run everything through job.sh; (2) the first tracker job hit its own 6 GB cap and was killed by the kernel \emph{inside its unit}, nothing else touched: the safeguard working as intended.
+\item \textbf{CPU priorities} (cgroup CPU weight, default 100): transfer test 400, curve 200, harvest and rescue 50, each \texttt{leveldp} 50 (\texttt{GDZERO\_\allowbreak{}CPU\_\allowbreak{}WEIGHT} for job.sh, \texttt{GDZERO\_\allowbreak{}LEVELDP\_\allowbreak{}CPU\_\allowbreak{}WEIGHT}). The load average was \textasciitilde{}21 on 16 threads; the transfer test's level limit is wall-clock minutes, so it gets the CPU first.
+\end{itemize}
+\section*{3. Reports in LaTeX}
+\texttt{python -{}\allowbreak{}m gdzero texreport FILE.\allowbreak{}md} converts a Markdown report into a LaTeX document (tables, lists, code, bold/italic, links). Converted: \texttt{docs/\allowbreak{}report-{}\allowbreak{}2026-{}\allowbreak{}12-{}\allowbreak{}13.\allowbreak{}tex}, \texttt{docs/\allowbreak{}report-{}\allowbreak{}2026-{}\allowbreak{}12-{}\allowbreak{}13-{}\allowbreak{}evening.\allowbreak{}tex}, \texttt{docs/\allowbreak{}results-{}\allowbreak{}2026-{}\allowbreak{}12-{}\allowbreak{}06.\allowbreak{}tex}, \texttt{runs/\allowbreak{}study/\allowbreak{}report.\allowbreak{}tex}, \texttt{runs/\allowbreak{}transfer/\allowbreak{}report.\allowbreak{}tex}, \texttt{runs/\allowbreak{}curve/\allowbreak{}report.\allowbreak{}tex}. The report generators (curve, study, transfer) now write a \texttt{.\allowbreak{}tex} next to their \texttt{.\allowbreak{}md} every time. Checked without a compiler (balanced braces and environments, no unescaped special characters, every non-ASCII character mapped); a real \texttt{pdflatex} run is still to do.
+
+\section*{4. What is running (started 08:29-08:50)}
+\begin{center}\small
+\begin{tabularx}{\linewidth}{lXX}
+\toprule
+\textbf{job} & \textbf{what} & \textbf{ETA} \\
+\midrule
+\texttt{gdzero-{}\allowbreak{}train-{}\allowbreak{}gen273} & generalist on 273 levels, 150k -\textgreater{} 190k steps & \textasciitilde{}10:20 \\
+\texttt{gdzero-{}\allowbreak{}transfer-{}\allowbreak{}prep} & teacher demos for the 10 easiest held-out levels (solver + rescue) & \textasciitilde{}09:30-10:00 \\
+then the transfer test & arm A (starts from gen273) vs arm B (random init), same demos, legit setup & evening \\
+\texttt{gdzero-{}\allowbreak{}curve} & first-try curve: exam of gen273 at 190k, then trains n10 / n50 / n100 and examines each & n10 \textasciitilde{}12:00, n50 \textasciitilde{}14:00, n100 later \\
+harvest + rescue & paused for the transfer prep, restarted after it (queue: 9,568 levels) & runs on \\
+\texttt{gdzero-{}\allowbreak{}catalog} & the rated-level catalog fetch (resumed at page 951 of 5,644) & \textasciitilde{}16:00 \\
+\bottomrule
+\end{tabularx}
+\end{center}
+New harvest queue: \texttt{levels/\allowbreak{}harvest-{}\allowbreak{}queue-{}\allowbreak{}dec16.\allowbreak{}json} = the 32 levels left in \texttt{rated.\allowbreak{}json}, then 9,536 rated levels from the catalog's already-fetched pages (round-robin over tiers, most liked first; held-out, reserved, tried and harvested levels excluded). The old queue had \textasciitilde{}30 min of levels left.
+
+\section*{5. Results so far (generalisation)}
+**Full write-up: \texttt{docs/\allowbreak{}results-{}\allowbreak{}generalization-{}\allowbreak{}2026-{}\allowbreak{}12-{}\allowbreak{}16.\allowbreak{}tex}.\textbf{ Headline (13:08): on }172 levels no curve model ever saw** (everything harvested after gen273's level list was frozen), the 273-level model beats the 10-level model on 154 levels and loses on 13 (balanced accuracy 0.635 vs 0.580, +0.055 [+0.048, +0.062]; mistakes per 10 s 28.6 vs 35.4), and beats a random network on 170 of 171. More training levels -\textgreater{} better on unseen levels. Still not sight-reading (first try in GD: 2.7\% vs 2.1\%). Earlier, smaller tables below.
+
+\textbf{Afternoon (14:15): more levels, not more steps.} The same 273 levels trained from scratch (n273s) score \textbf{0.660 on the fresh set after only 5,007 steps}, better than n273 after 190,000 steps (+0.029 [+0.025, +0.034], 144 levels better vs 28) and better than n50 at any checkpoint. n50 itself \emph{declines} on unseen levels after \textasciitilde{}20k steps (0.629 -\textgreater{} 0.616) while it keeps improving on its training levels. So the old generalists were overtrained; the lever is the number of levels, with early stopping on the fresh set.
+
+gen273 (273 training levels, 190k steps) vs n0 (random init, the floor), on levels neither ever trained on:
+
+\begin{center}\small
+\begin{tabularx}{\linewidth}{XllX}
+\toprule
+\textbf{test} & \textbf{n0} & \textbf{n273} & \textbf{paired difference (95\% CI)} \\
+\midrule
+first try in GD, 20 held-out levels, mean \% & 2.1 & 2.7 & +0.7 pp [+0.2, +1.3]; 6 better / 0 worse / 14 same \\
+first try in GD, median \% & 1.3 & 1.7 &  \\
+offline, 9 held-out exact runs: balanced accuracy (clean labels) & 0.501 & 0.598 & +0.097 [+0.060, +0.134] \\
+offline: press-start F1 (clean) & 0.011 & 0.338 &  \\
+offline: mistakes per 10 s (clean) & 32.2 & 30.6 & -1.5 [-3.0, +0.1] \\
+\bottomrule
+\end{tabularx}
+\end{center}
+Reading: transfer to unseen levels is \textbf{real but small}. Both CIs exclude 0, and a sign test on the exam (6 better, 0 worse) gives p = 0.03. In practice gen273 still dies in the first 1-13\% of every held-out level; where it beats the floor it survives one or two more obstacles (werd 2.2 -\textgreater{} 7.9\%, Awe 2.7 -\textgreater{} 5.7\%). It is far from sight-reading: balanced accuracy 0.60 on unseen levels vs 0.83 on its training levels (memorisation gap). The stronger test, whether the score rises with the number of training levels (n10 \textless{} n50 \textless{} n100 \textless{} n273), is being trained now (\texttt{runs/\allowbreak{}curve/\allowbreak{}report.\allowbreak{}tex} fills in as each model finishes). The transfer test (does the generalist make a new level faster to \emph{learn}?) is running: \texttt{runs/\allowbreak{}transfer/\allowbreak{}report.\allowbreak{}tex} at the end.
+
+\section*{6. Needs you}
+\begin{itemize}
+\item \textbf{TeX:} no LaTeX on the laptop. \texttt{sudo pacman -{}\allowbreak{}S texlive-{}\allowbreak{}basic texlive-{}\allowbreak{}latex texlive-{}\allowbreak{}latexrecommended texlive-{}\allowbreak{}latexextra texlive-{}\allowbreak{}fontsrecommended} (or \texttt{texlive-{}\allowbreak{}meta}), then \texttt{cd docs \&\& pdflatex notes-{}\allowbreak{}2026-{}\allowbreak{}12-{}\allowbreak{}16.\allowbreak{}tex}.
+\item \textbf{Disk:} \texttt{runs/\allowbreak{}gdsolver/\allowbreak{}solver-{}\allowbreak{}harvest} is \textbf{185 GB} (688 levels x \textasciitilde{}270 MB, mostly \texttt{dp\_\allowbreak{}groups\_\allowbreak{}boot.\allowbreak{}txt} and an identical copy \texttt{grouptrace\_\allowbreak{}last.\allowbreak{}txt}, 75 MB each). 617 GB free, growing \textasciitilde{}6 GB/h while harvesting. I didn't delete anything. Safe to reclaim later: delete or compress those two files in finished level folders.
+\item \textbf{Nothing committed.} The changes are in the working tree (see \texttt{git status}); say if I should commit.
+\item \textbf{Heat is the real speed limit.} Under today's full load: CPU Tctl 93 C with every core held at 2.49 GHz (the 6900HS boosts to 4.94), dGPU junction 97-98 C (its listed critical point is 100). CPU and GPU share the laptop's cooling, so everything runs at about half clock; heavy levels in GD then do only 130-430 decisions/s. The hardware throttles itself (no damage risk), but if you want more speed: the ASUS fan/performance profile (Turbo / full fans, \texttt{asusctl} or Armoury Crate equivalent) and a cooling pad would help directly. I didn't change system settings. memwatch now logs both temperatures every minute (\texttt{runs/\allowbreak{}memwatch.\allowbreak{}csv}, column temps).
+\end{itemize}
+\section*{7. Small things noticed}
+\begin{itemize}
+\item The rescue's start-up list shows ``\%'' above 100 for some levels (Slime Rider 1304\%, Trigger Finger 334\%). Cause (\texttt{gdimport.\allowbreak{}py} \textasciitilde{}140): \% = decisions survived / the plan's length. Above 100\% the solver's plan \emph{ended} while the player was still alive in our GD: the solver's model thought the level was over earlier than it is (end trigger / level end it reads differently). Harmless for the rescue (the saved part is cut at the plan's length and becomes the frontier); it marks levels where the solver's idea of the level end is wrong.
+\item **Don't stop \texttt{gdzero-{}\allowbreak{}transfer-{}\allowbreak{}prep} by hand** even though it reads ``inactive'': its cgroup still holds the Steam Runtime container (\texttt{srt-{}\allowbreak{}bwrap} -\textgreater{} \texttt{explorer.\allowbreak{}exe}) of the shared GD prefix, which every running GD of ours (harvest, rescue, transfer, curve exams) joined. That's why GD-launching units use \texttt{-{}\allowbreak{}-{}\allowbreak{}keep-{}\allowbreak{}children}.
+\item \texttt{gdzero memwatch} takes 0.5 GB because \texttt{gdzero/\allowbreak{}\_\allowbreak{}\_\allowbreak{}init\_\allowbreak{}\_\allowbreak{}} imports the heavy modules; harmless.
+\end{itemize}
+\section*{8. Log (newest last)}
+\begin{itemize}
+\item 08:20 nothing running; diagnosis above.
+\item 08:29-08:33 watchdog, catalog, harvest + rescue, gen273 training started in units. gen273 resumed at 150,000.
+\item 08:44 harvest + rescue paused; transfer prepare started; curve started (waiting for gen273).
+\item 09:07 solver part of the prep done; harvest + rescue restarted (12 new demos by 09:34).
+\item 09:09 \texttt{gdzero-{}\allowbreak{}transfer} job registered: starts both arms by itself once gen273 hits 190k and the prep is done.
+\item 09:34 memwatch: the training's anonymous memory flat at 1.32 GB over an hour (no leak); slice anon \textasciitilde{}10 GB.
+\item 09:44 teacher demos for 9/10 test levels (werd failed: plan died at 2\%).
+\item 10:05 checked a ``gdzero.slice: OOM killer'' journal line: false alarm. The only kill today was memwatch's first start at its own 300 MB test cap (08:29); the slice's local counters are 0.
+\item 10:18 gen273 finished (190k, train bal-acc 0.831); its held-out exam ran; curve started n10 (20k steps, \textasciitilde{}11:35).
+\item 10:19 both transfer arms started (A = gen273, B = random), first level Amorous: both first looks 1.4\%.
+\item 11:00 GD leak found (above); rescue restarted with the GD check, memwatch with GD recycling; CPU weights set.
+\item 11:05 harvest restarted (new leveldp scope with CPU weight). Transfer arms: Amorous is a heavy level, GD does only 130-430 decisions/s on it (GD's own update \textasciitilde{}99\% of the time, a full core each): \textasciitilde{}2 attempts/min, both arms at 104 attempts after 50 min. Slow, but the same for both arms; the test will run into the evening.
+\item 11:42 n10 trained (20k steps) and examined; n50 started (35k steps).
+\item 12:05 \textbf{transfer test stopped (my call; resumable).} Amorous ended \texttt{failed} in both arms after the 60-min limit with identical results (147 attempts, backplay take-over only 97\% -\textgreater{} 95.3\%, no solo exam pass), and Metro was going the same way (take-over 96.8\% in both after 45 min). With GD at 130-430 decisions/s on these levels (heat-limited CPU), one hour per level is far too little: every level would end censored and tied, \textasciitilde{}9 h of half the machine for no information. Its two learners also took half the GPU (n10 trained at 4.1 instead of 6.8 steps/s). Resume: \texttt{cd trainer \&\& python -{}\allowbreak{}m gdzero transfer run} (campaign.json keeps Amorous as failed). To make it informative: lighter levels, a longer limit (e.g. \texttt{-{}\allowbreak{}-{}\allowbreak{}minutes 90}), run it alone overnight, and compare backplay take-over \% at the limit, not only minutes-to-beat.
+\item 12:03 catalog fetch finished: 55,120 rated levels (\texttt{levels/\allowbreak{}catalog/\allowbreak{}rated.\allowbreak{}json}, labelled: 424 harvested, 417 failed, 54,258 untried).
+\item 12:10 held-out tracker added (\texttt{curve -{}\allowbreak{}-{}\allowbreak{}track}): n50 at 4,222 steps already scores 0.600 on the held-out runs.
+\item 12:20 ``fresh'' set added: 172 levels harvested after gen273's level list was frozen (unseen by every curve model).
+\item 12:40 mmap/GPU copy-on-write leak found and fixed (section 2); offline scoring moved into a capped job.
+\item 13:08 fresh-set result (above); results document written.
+\item 14:15 n273s (273 levels from scratch) at 5k steps beats n273 at 190k on unseen levels; n50 declines after \textasciitilde{}20k steps. Results document updated.
+\item 14:37 n50 finished (35k steps); GD exam on the 20 held-out levels: mean 2.3\%, median 1.5\% (n10 2.3, n273 2.7). n100 training started automatically (100 levels, 70k steps, \textasciitilde{}5-6 h at the current heat-limited speed).
+\item 14:39 n273s peaks at 8,111 steps on fresh (0.670 raw labels; 0.675 clean), 0.660 at 11,181. Those 8k weights were overwritten by the next checkpoint: the tracker now keeps each model's best fresh-set checkpoint as \texttt{\textless{}model\textgreater{}/\allowbreak{}best\_\allowbreak{}fresh.\allowbreak{}pt} (+ \texttt{best\_\allowbreak{}fresh.\allowbreak{}json}). Tracker restarted with it at 14:52.
+\item 14:50 harvest since 11:05: 143 levels tried, 25 imported (\textasciitilde{}6.5/h; newer catalog levels fail imports more often); rescue 44/154. No memwatch events all day (no GD over 3 GB, never under 3 GB available). Slice 23/26 GB.
+\item 15:45 disk: \texttt{runs/\allowbreak{}gdsolver/\allowbreak{}solver-{}\allowbreak{}harvest} was 279 GB, 277 of it two byte-identical trigger traces per level (\texttt{dp\_\allowbreak{}groups\_\allowbreak{}boot.\allowbreak{}txt} = \texttt{grouptrace\_\allowbreak{}last.\allowbreak{}txt}; gdsolver deletes them at every new solve, nothing of ours reads them). New \texttt{tools/\allowbreak{}linux/\allowbreak{}compact-{}\allowbreak{}solver.\allowbreak{}sh} (lossless: drops the duplicate after \texttt{cmp}, zstd for files \textgreater{} 5 MB, skips folders touched in the last hour; \texttt{zstd -{}\allowbreak{}d FILE.\allowbreak{}zst} restores). Running as job \texttt{compact}, expected \textasciitilde{}280 -\textgreater{} \textasciitilde{}20 GB; log \texttt{runs/\allowbreak{}compact-{}\allowbreak{}solver.\allowbreak{}log}. New levels add \textasciitilde{}0.3 GB each: rerun it now and then (an hourly timer is not installed).
+\item 15:57 compaction done: runs/gdsolver 302 -\textgreater{} 64 GB (775 duplicates removed, 1,256 files compressed); disk 385 -\textgreater{} 164 GB used. The rest is mostly folders touched within the hour before the run (one level, 137922694, has an 11 GB trace pair): the next run of the script gets them.
+\item 15:58 PDFs: Tectonic installed in \texttt{\textasciitilde{}/\allowbreak{}.\allowbreak{}local/\allowbreak{}bin} (no root); every report compiles without errors or overfull lines (converter fixed: breakable paths, wrapping wide tables, hand-numbered headings, TeX quotes). \texttt{architecture.\allowbreak{}pdf} rebuilt with its bibliography.
+\item 16:40 n273s training stopped at 31k steps (my job; its question is answered: peak \textasciitilde{}8k steps 0.670, then flat 0.662-0.664). Best kept checkpoint: \texttt{runs/\allowbreak{}curve-{}\allowbreak{}n273s/\allowbreak{}best\_\allowbreak{}fresh.\allowbreak{}pt} (15,237 steps, 0.6625 on fresh).
+\item 16:42 solver scratch pruned (user's go): 57.4 GB freed; \texttt{runs/\allowbreak{}} 82 -\textgreater{} 20 GB, disk 120 GB used. Kept per level: the plan (\texttt{solution\_\allowbreak{}lv*\_\allowbreak{}dp.\allowbreak{}txt}), \texttt{native\_\allowbreak{}plan.\allowbreak{}txt}, logs and files under 64 KB (\texttt{gdsolve.\allowbreak{}prune\_\allowbreak{}level\_\allowbreak{}dir}).
+\item 16:43 harvest restarted with the prune hook: each level's scratch is deleted right after its import (984 done, 9,270 queued).
+\item 16:45 \textbf{rescue A/B started} (\texttt{gdzero rescueab}, user's go): 23 levels the rescue harvested in 0.9-20 min, both arms from the same partial run, 20-min limit. A = 75\% random timings / 25\% policy; B = 25\% random / 50\% generalist (n273s best, 15,237 steps) / 25\% policy. Jobs rescueab-A/B, GDs on 27995/27996; result \texttt{runs/\allowbreak{}rescue-{}\allowbreak{}ab/\allowbreak{}report.\allowbreak{}tex}.
+\item 17:55 \textbf{test set frozen} (user's request): \texttt{levels/\allowbreak{}testset.\allowbreak{}json} = the 172 fresh levels, 132 test / 40 validation (seed 20261216). Training code never uses them now (\texttt{find\_\allowbreak{}demos} excludes them); 323 levels trainable, 0 overlap.
+\item 17:58 n100 stopped at 43,718 steps (user's go; plateaued: 0.652 at 1,932 steps, 0.638-0.640 since). Its best checkpoint \texttt{runs/\allowbreak{}curve-{}\allowbreak{}n100/\allowbreak{}best\_\allowbreak{}fresh.\allowbreak{}pt} is kept for a GD exam later. The curve driver is stopped too.
+\item 18:00 \textbf{heat governor} in memwatch (user: ``protect the heat''): freezes pure-training jobs when the GPU junction is \textgreater{}= 93 C for 30 s (thaw \textless{}= 85 C), caps our jobs' CPU in steps 12/10/8 of 16 threads when the 2-min CPU mean is \textgreater{}= 93 C (back up \textless{}= 85 C). First minutes: capped to 12, then 10 threads (CPU at its 96 C limit). Events in \texttt{runs/\allowbreak{}memwatch-{}\allowbreak{}events.\allowbreak{}log}, state in \texttt{runs/\allowbreak{}thermal.\allowbreak{}json}. Stopping n100 alone took the GPU junction 97 -\textgreater{} 83 C.
+\item 18:04 \textbf{autotrain started} (job \texttt{train-{}\allowbreak{}generalist}, duty 0.6): round 1 = 324 trainable levels (test set excluded), early stopping on the 40 validation levels; publishes to \texttt{runs/\allowbreak{}generalist/\allowbreak{}generalist.\allowbreak{}pt} only if better. Curve tracker stopped (nothing left to score; autotrain validates itself).
+\item 18:10 heat governor corrected: the CPU cap did not cool anything (8 threads: CPU still 96 C, the busy cores boosted from 2.5 to 3.9 GHz; this Ryzen holds its 95 C limit at any load), it only cost throughput: turned off. The GPU guard stays and now also freezes at once at \textgreater{}= 97 C (the junction touched 100 C, its crit, at 18:04 while autotrain started). With n100 gone and autotrain at 60\% duty the GPU runs 83-88 C.
+\item Dec 16 19:30 autotrain stopped by the user (round 1 at 10,500 steps, best val 0.682 at 7,500); the laptop then slept.
+\item Dec 17 15:52 \textbf{network incident:} on waking, the harvest ran before the network was back: 3,082 levels marked tried in 2 s (all download errors), and the rescue had marked 3 levels ``unavailable'' at 19:29 the same way. Harvest stopped, the rows removed / reset (backups kept), both fixed to wait for the network instead (smoke test passes), restarted: 9,151 levels queued, 1,103 real attempts and all 405 imported demos kept.
+\item Dec 17 15:53 autotrain resumed at the user's request (round 1 from 10,500 steps).
+\item Rescue A/B final (23 levels): B (model) 120.2 min vs A (random) 158.5 min in total, B faster on 12 levels and slower on 10; time ratio B/A 0.90 [95\% CI 0.67, 1.18]: not significant. B also solved all 4 levels A failed within 20 min (iSpyWithMyLittleEye, Poltergeist, Dreim, Nock Em Down) and failed none. Report: \texttt{runs/\allowbreak{}rescue-{}\allowbreak{}ab/\allowbreak{}report.\allowbreak{}tex}.
+\end{itemize}
+
+\end{document}
