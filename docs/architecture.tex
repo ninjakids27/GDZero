@@ -10,6 +10,7 @@
 \usepackage{hyperref}
 \usepackage{enumitem}
 \setlist{itemsep=2pt,topsep=4pt}
+\setlength{\emergencystretch}{3em}
 \hypersetup{colorlinks=true,linkcolor=blue!50!black,urlcolor=blue!50!black}
 
 \tikzset{
@@ -21,7 +22,7 @@
 \title{\textbf{GDZero}: How the Geometry Dash Agent Works\\[2pt]
 \large and which modern ML ideas could push it further}
 \author{Design notes, written alongside the code}
-\date{December 2026}
+\date{December 2026 (updated Dec 17)}
 
 \begin{document}
 \maketitle
@@ -29,30 +30,110 @@
 \begin{abstract}
 GDZero is a reinforcement-learning agent that plays Geometry Dash (GD) through a mod that
 runs inside the real game. This document explains the whole system in plain terms: what
-the agent sees, how it decides, how it learns, and the tricks that turned ``dies at 20\%
-forever'' into ``beats 21 of the 22 main levels from 0\% on its own, one after another,
-unattended'' (including the demon Clubstep). It then describes the next stage: a
-\emph{ladder} of star-rated online levels sorted by difficulty, and a first
-\emph{sight-reading} model trained on every run the agent has found. The last part surveys
-cutting-edge methods (Decision Transformers and other sequence models, world models, large
-pretrained models, LLM agents) and rates how each could help with the long-term goals:
-sightreading levels it has never seen, and eventually Cataclysm.
+the agent sees, how it decides, how it learns, and what was measured along the way.
+
+The project has had two phases. The first (Dec 6--7) was about \emph{beating a given level}:
+frontier search plus a network with a clock input turned ``dies at 20\% forever'' into ``beats
+21 of the 22 main levels from 0\% on its own, unattended'', including the demon Clubstep. The
+second, and the real goal, is \emph{sight-reading}: one network that plays levels it has never
+seen. For that the project now harvests exact runs of rated online levels at scale (503 levels
+solved by a fork of GDSolver and replayed in our game, plus 61 finished by our own search;
+454 usable training levels on Dec 17), trains one transformer on all of them, and measures it
+on a frozen test set of 172 levels no model trains on. The result so far: \textbf{real,
+statistically solid transfer to unseen levels} (balanced accuracy 0.50 untrained $\to$ 0.69, where
+two different winning runs of a level agree at only 0.80), but \textbf{not yet sight-reading in
+the game}: the best model still dies in the first 1--3\% of most unseen levels. The newest stage
+is closed-loop RL across many levels, where the network learns from its own mistakes in GD.
+The last parts survey modern methods and lay out the road ahead.
 \end{abstract}
 
-\paragraph{How to read this.} Section~\ref{sec:primer} is a short introduction to
-reinforcement learning for readers new to it; every later idea is built from the words
-defined there (and in the glossary, Appendix~\ref{sec:glossary}). Sections
-\ref{sec:overview}--\ref{sec:learn} describe the system as it is;
-Section~\ref{sec:determinism} explains why the game has to be perfectly repeatable and how
-that was achieved; Sections~\ref{sec:ladder} and \ref{sec:sight} cover the ladder of rated
-levels and sight-reading; Section~\ref{sec:results} has the measurements.
-Section~\ref{sec:journey} tells the story of what failed and why, which is where most of the
-lessons are. The last sections look ahead to Cataclysm. Every number in this document was
-measured on the real game unless it says ``fake game'' (a tiny cube-only stand-in used for
-fast tests).
+\paragraph{How to read this.} Section~\ref{sec:status} is a one-page summary of where the project
+stands (Dec 17) and what limits it; read it first. Section~\ref{sec:primer} is a short
+introduction to reinforcement learning; every later idea is built from the words defined there
+(and in the glossary, Appendix~\ref{sec:glossary}). Sections \ref{sec:overview}--\ref{sec:learn}
+describe the system; Section~\ref{sec:determinism} explains why the game has to be perfectly
+repeatable; Sections~\ref{sec:ladder}--\ref{sec:rl} cover the rated-level ladder, the harvest that
+builds the dataset, sight-reading and the RL stage; Section~\ref{sec:results} has the level-beating
+measurements of the first phase. Section~\ref{sec:journey} tells the story of what failed and why,
+which is where most of the lessons are. Every number was measured on the real game unless it says
+``fake game'' (a tiny cube-only stand-in used for fast tests). Sections and numbers marked with a
+date describe the state on that date; the history is kept on purpose.
 
 \tableofcontents
 \newpage
+
+%=====================================================================
+\section{Where the project stands (Dec 17)}\label{sec:status}
+\textbf{The goal.} One network that \emph{sight-reads}: it plays a level it has never seen, greedily,
+from 0\%, seeing only the player and the objects around it (no clock, no memory of that level). A
+level counts as beaten only when the network does this alone (Section~\ref{sec:legit}); search,
+solvers and saved runs are teachers, never the result. Cataclysm is the long-term target and is
+reserved: no model trains on it.
+
+\begin{center}
+\small
+\begin{tabular}{rp{0.52\linewidth}l}
+\toprule
+\# & milestone & status \\
+\midrule
+1 & Fast, exact GD environment: deterministic replays, saved states, $\sim$10{,}000 decisions/s & done \\
+2 & Beat levels by search: 21/22 main levels; exact runs of $\sim$560 online levels, demons included & done \\
+3 & A clock-free network beats a level from 0\% after training on it & done (main levels 1--9) \\
+4 & Measurable transfer to unseen levels & done (Section~\ref{sec:sight}) \\
+5 & 5\% mean first try on the 20 held-out exam levels & at 2.1--2.7\% \\
+6 & 30\% first try on easy and normal levels & not yet \\
+7 & First-try win on an easy level & not yet \\
+8 & Harder tiers on the first try & far; partly impossible (hidden traps) \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\textbf{How far, in numbers.} A first try dies at the first fatal mistake, so what matters is how
+often the network makes one. The assisted-run evaluation (\texttt{gdzero assist}) lets the network
+play a held-out level, fixes each death by search and counts the fixes. The models of Dec 13 needed
+\textbf{37--51 fixes per minute of level}: a fatal mistake every 1--2 seconds, which is why first
+tries end at 1--3\%. Reaching 30\% of a 90-second level on the first try (about half the time) needs
+roughly 1--2 mistakes per minute; a first-try win needs well under one per level. That is
+20--30$\times$ and about 100$\times$ fewer mistakes. Per critical obstacle: from roughly 75\% right
+today to about 98\% and 99.5\% (Section~\ref{sec:theory}, property 1).
+
+\textbf{What limits it, in order of importance.}
+\begin{enumerate}
+  \item \textbf{It never sees its own mistakes.} The generalist is trained by copying winning runs,
+        so it only knows states on those runs. Its first slightly-off press takes it somewhere no run
+        went, and errors snowball (compounding error, \citealp{ross2011dagger}). Offline it is
+        60\% of the way from coin flip to the ceiling, in the game it dies at 2\%. The cure is
+        training on its own play: the RL stage (Section~\ref{sec:rl}) or search-labelled corrections.
+  \item \textbf{The labels are ambiguous.} One recorded run per level, and about 30\% of its presses
+        provably do nothing (Section~\ref{sec:clean}). Two different winning runs of the same level
+        agree at only 0.80 balanced accuracy (30 levels), so the copying target itself is noisy. Labels
+        that say which inputs \emph{survive} at each moment (the solver computes this) would remove it.
+  \item \textbf{More levels help, slowly.} About $+0.02$ balanced accuracy per doubling of the number
+        of training levels; training longer makes it worse (Section~\ref{sec:sight}). Keep harvesting,
+        but data alone will not get there.
+  \item \textbf{The network may lack information.} It sees one moment, without the button state or
+        recent frames. Being tested (\texttt{gdzero archtest}, Section~\ref{sec:archresults}).
+  \item \textbf{One laptop at its heat limit.} CPU at its 95\,\textdegree C limit, GPU up to
+        99\,\textdegree C; every GD, trainer and benchmark competes for it. This caps RL throughput.
+  \item \textbf{A coarse in-game measure.} 20 exam levels, mostly ending at 1--2\%; real progress can
+        hide in that noise. Mistakes per minute moves earlier and should be the headline number.
+\end{enumerate}
+
+\textbf{Compared with other Geometry Dash AI work.} The earlier academic and thesis projects are in
+Section~\ref{sec:theory}. Public hobby projects found on Dec 17 train in simplified Python copies of
+the game or on one level: a blind trial-and-error agent with an unseen-level stage only
+planned\footnote{\url{https://github.com/Aymeric-Dcn/Geometry-Dash-AI}}, one-step Q-learning on a
+custom level\footnote{\url{https://github.com/mikhail-mat/geometry-dash-ai}}, object detection on
+screen captures with imitation then PPO\footnote{\url{https://github.com/KJ14GOD/GeometryDashAgent}},
+and a pixel CNN+LSTM agent in an early state\footnote{\url{https://github.com/ahpa5246-lgtm/Geometry-Dash}}.
+None reports results on unseen levels. GDZero differs in scale (the real game, hundreds of real
+levels, thousands of decisions per second) and in measurement (a frozen test set and a measured,
+significant transfer effect). Nobody, us included, has publicly shown a GD agent sight-reading.
+Unpublished work and videos without a method could be further along; this is a public-web search.
+
+\textbf{Next.} Finish the architecture test; run the RL stage with the harvest paused (the CPU goes
+to RL); build solver labels of which inputs survive; report mistakes per minute on held-out levels
+for every model.
 
 %=====================================================================
 \section{The problem}
@@ -133,8 +214,8 @@ is a very good memoriser and not yet a sightreader.
 \begin{tikzpicture}[node distance=7mm and 10mm]
   \node[box=orange!12] (gd) {Geometry Dash\\\small(real game, 240 physics ticks/s)};
   \node[box=orange!12,below=of gd] (mod) {GDZero mod (C++, Geode)\\\small observation, lockstep, turbo, HUD};
-  \node[box=blue!10,right=25mm of mod] (env) {Trainer: game server\\\small (TCP, protocol v6)};
-  \node[box=blue!10,above=of env] (actor) {Actor\\\small CUDA-graph inference, $\approx$0.6\,ms};
+  \node[box=blue!10,right=25mm of mod] (env) {Trainer: game server\\\small (TCP, protocol v8)};
+  \node[box=blue!10,above=of env] (actor) {Actor\\\small batch-1 inference on the CPU};
   \node[box=blue!10,below=of env] (learn) {Learner thread\\\small PPO + cloning, own CUDA stream};
   \node[box=green!10,right=30mm of env] (ctl) {Controllers\\\small frontier, backplay,\\\small exams, campaign/ladder,\\\small journal};
   \draw[arr] (gd) -- (mod);
@@ -165,7 +246,7 @@ camera, effects, and the hooks of every other mod installed in the same game. Th
 removing decoration did not speed anything up (Section~\ref{sec:speed}).
 
 \textbf{Protocol.} Mod and trainer talk over a local TCP socket with fixed-size binary
-messages (protocol v6; both sides refuse a version mismatch, so an old mod and a new trainer
+messages (protocol v8; both sides refuse a version mismatch, so an old mod and a new trainer
 can never silently misread each other). Per decision the mod sends a
 \emph{step} (player vector, objects, tick, progress, death/win flags) and receives an
 \emph{action}: hold or release, plus an optional command (restart, place or remove a
@@ -175,7 +256,11 @@ inputs ahead (a \emph{replay}); the mod then plays them by itself, without sendi
 observations or waiting for answers, which matters because most of an attempt replays inputs
 that are already known (Section~\ref{sec:speed}). Up to four times a second the trainer also sends a
 \emph{status} message (phase, frontier reach, take-over point, AI-alone best, a text line),
-which drives the in-game HUD.
+which drives the in-game HUD. Since v7/v8 the trainer can also ask the mod to \emph{save} up to 16
+game states while it replays a known prefix (only while the player stands on the ground with the
+button released, where a restore was proven exact) and to start a later attempt from one of them
+(\emph{snapshots}, Section~\ref{sec:speedplan}). Search and RL both use this to skip re-watching the
+start of a level.
 
 \textbf{The game must never wait too long.} The mod blocks GD's main thread while waiting
 for each answer. If the trainer stalls (once it waited on an 8-minute learning job), Windows
@@ -189,6 +274,25 @@ level by itself, never pauses when it loses focus, and opens each next level whe
 asks. Main levels (IDs 1--22) are built into the game; any other ID is downloaded from GD's
 servers through the game's own client first. Optional switches start the sight-reading
 trainer next to it (\texttt{-Sightread}) or switch decoration off (\texttt{-LayoutOnly}).
+
+\textbf{Two machines (since Dec 12).} The first week ran on a Windows desktop (RTX 3080 Ti). Since
+Dec 12 the project runs on a Linux laptop (EndeavourOS, Ryzen 6900HS, Radeon RX 6700S with 8\,GB,
+38\,GB RAM): GD runs under Proton with the same Windows-built mod (the TCP socket crosses the Wine
+boundary unchanged), PyTorch uses ROCm, and the launch scripts have Linux versions
+(\texttt{tools/autopilot.sh}, \texttt{tools/linux/*}). All 26 saved main-level runs replay to a win
+under Proton except Theory of Everything's stale one, as on Windows. One surprise: level 14 is the
+original Clubstep there, not the remix the Windows copy loads.
+
+\textbf{Jobs that survive crashes (Dec 16).} On Dec 15 the laptop ran out of memory; the kernel killed
+the biggest Python process and systemd then stopped everything started from the editor's terminal,
+editor included. Since then every long job runs as its own systemd user unit
+(\texttt{tools/linux/job.sh start NAME CAP \ldots}) inside one slice capped at 26\,GB together, so a
+runaway job can only take itself down. A watchdog (\texttt{gdzero memwatch}) logs memory per job every
+minute, restarts GDs that leak past 3\,GB (a long-running GD grows by 0.5--1\,GB per hour), and
+\emph{freezes} pure training jobs while the GPU is above 93\,\textdegree C (at once at 97\,\textdegree C),
+thawing them at 85\,\textdegree C. It never freezes a job connected to GD: GD waits on that job and would
+hit its 15\,s limit. Trainers checkpoint model and optimizer regularly, so any job resumes where it
+stopped.
 
 \textbf{Bookkeeping.} Everything needed to resume or to analyse a run is on disk: the model
 (\texttt{latest.pt} plus snapshots, written to a temporary file and then swapped in, so a kill
@@ -243,7 +347,7 @@ explained there (the copycat problem).
 Both output two things: a probability of holding, $\pi(\text{hold}\mid s)$, and a value
 estimate $V(s)$ (expected future reward). The trainer can use either.
 
-\subsection{Transformer over objects (sightreading candidate)}
+\subsection{Transformer over objects (the sight-reader)}
 \begin{center}
 \begin{tikzpicture}[node distance=5mm and 7mm]
   \node[box] (p) {player\\MLP};
@@ -260,9 +364,12 @@ estimate $V(s)$ (expected future reward). The trainer can use either.
 The level is treated as a \emph{set}: every object can attend to every other and to the
 player. The rules it learns (``spike 3 blocks ahead while grounded means jump soon'') do not
 depend on where in the list an object sits, which is what generalisation needs.
-0.84\,M parameters.
+0.84\,M parameters. Since Dec 13 the encoder layer is written out by hand (the same weights and
+outputs as PyTorch's layer to $10^{-9}$): PyTorch's fused attention path ran 2.6$\times$ slower on the
+laptop's AMD GPU than a plain softmax$(QK^\top)V$. With fp16 mixed precision training went from 5.4 to
+7.6 steps per second.
 
-\subsection{MLP over the nearest objects (default for grinding)}
+\subsection{MLP over the nearest objects (level grinding with a clock)}
 Player vector and the 32 nearest objects (in distance order) are concatenated into one
 vector and passed through 3 layers of 512 units. 1.3\,M parameters. Less principled, but in
 our experiments it finds and masters runs faster and imitates a run far more precisely
@@ -277,14 +384,23 @@ to zero). Each campaign or ladder level now starts from a freshly initialised ne
 it a found run takes seconds anyway. The models of beaten levels are kept as files.
 
 \subsection{The sight-reading model}
-A separate transformer (same shape as above), trained on the exact runs of \emph{every} level
-at once and never on time. It is described with its results in Section~\ref{sec:sight}.
+The transformer above, trained on the exact runs of \emph{every} training level at once and never on
+time. Since Dec 7 it is the model that counts (Section~\ref{sec:legit}); the MLP with a clock remains
+the engineering baseline for grinding one level. It is described with its results in
+Section~\ref{sec:sight}.
 
 \subsection{Fast inference}
 The game waits for every decision, so latency is throughput. The actor keeps its own copy
 of the network and replays the forward pass as a recorded CUDA graph (one GPU launch instead
 of dozens): 0.5--0.9\,ms per decision. Learning happens in a background thread on a second
 CUDA stream, and new weights are swapped in between decisions.
+
+That was true for one GD on an idle GPU. With four harvest GDs, trainers and a benchmark sharing the
+card (Dec 11--12), a busy GPU answered in 0.8\,ms at the median but 11\,ms at the 99th percentile, and
+the sight-reader's GPU graph took 13\,ms median: GD spent most of its time waiting. Acting now runs on
+the CPU by default (\texttt{-{}-actor-device auto}): the MLP in 0.3\,ms, the transformer in 2.4\,ms
+with the empty object rows trimmed (identical outputs) and a frozen TorchScript trace. Latency is
+steady, the GPU is left to learning, and one harvest GD went from 900 to 2{,}600 decisions/s.
 
 %=====================================================================
 \section{How it learns}\label{sec:learn}
@@ -544,6 +660,64 @@ before any search (next section), and everything lands in the journal, so the re
 tier: levels beaten, minutes, and the sight-read scores.
 
 %=====================================================================
+\section{The harvest: building a dataset of exact runs}\label{sec:harvest}
+A sight-reader learns from levels, so from Dec 11 the priority moved from \emph{beating} levels to
+\emph{collecting} them: an exact 0--100\% run of as many different rated levels as possible, with the
+observations along it (a \emph{demo}). Three generations of harvesting:
+
+\textbf{1. Ladder harvest (Dec 11--12).} The ladder in \texttt{-{}-harvest} mode: frontier search
+finds an exact run, it is recorded, and the level is done (no cloning, no exams). Four GDs and
+trainers ran side by side on separate slices of the level list. Yield per tier in the first rounds:
+easy 8/8 ($\sim$3\,min each), normal 8/8, hard 6/8 ($\sim$6\,min), harder 4/8 ($\sim$11\,min), insane
+0/8 in 330 minutes of search. Insane levels and demons were out of reach for search alone. About 30
+levels.
+
+\textbf{2. Solver harvest (from Dec 13).} GDSolver is an open-source (MIT) solver with its own model of
+GD's physics and a reachability search (dynamic programming over positions and inputs). Our fork
+(\texttt{\textasciitilde/GDSolver/fork}, patch in \texttt{tools/linux/gdsolver-fork.patch}) adds two
+things: presses land on our 4-tick decision grid, and a soft cost on the press rate so plans press
+about 3 times a second like a person instead of 10. The pipeline (\texttt{gdzero solveharvest}):
+\begin{enumerate}
+  \item a separate solver GD only exports the level; the search runs natively on Linux, capped at
+        2 minutes (Stereo Madness: 6\,s);
+  \item our GD replays the plan (\texttt{gdimport}). The solver's physics model is not perfect, so a
+        plan can die; a small repair search shifts presses near the death and retries (at most 8
+        replays without progress);
+  \item a win is recorded as a demo.
+\end{enumerate}
+By Dec 17 it had tried 1{,}474 levels and turned 503 into demos (34\%), about 13--45 per hour
+depending on the tier mix. Difficulty matters much less than for our search: easy 62/129, harder
+71/150, insane 44/154, easy demon 46/150, extreme demon 19/148. Cataclysm, Sonic Wave and Nine
+Circles all became demos (Cataclysm is reserved and never trained on).
+
+\textbf{3. Rescue.} When a plan dies late, the part before the death is still a real run. It becomes
+the frontier of our own search (Section~\ref{sec:learn}), which finishes the level in GD
+(\texttt{gdzero rescue}). 61 levels rescued so far, mostly in 0.1--3.5 minutes each.
+
+\textbf{Does the sight-reader speed up harvesting yet?} A paired test on 23 rescued levels
+(\texttt{gdzero rescueab}, Dec 17): the same search with mostly random timings (A) or with the
+generalist as half the explorers (B), 20 minutes per level. B needed 120 minutes in total against 158,
+was faster on 12 levels and slower on 10, and finished all 4 levels A failed. The ratio of times is
+0.90 with a 95\% interval of [0.67, 1.18]: not significant. The model is at least as good as random
+timings as an explorer, perhaps better; it is not yet a clear speed-up.
+
+\textbf{Housekeeping that mattered.}
+\begin{itemize}
+  \item \textbf{Disk.} The solver writes trigger traces of up to 11\,GB per level; by Dec 16 its
+        scratch folder held 302\,GB. Traces are now compressed losslessly and, after each level,
+        everything but the plan and small logs is deleted ($\sim$0.5\,MB per level). A demo itself is
+        about 2.3\,MB.
+  \item \textbf{Network outages.} On Dec 17 the laptop woke from sleep before its network did and the
+        harvest marked 3{,}082 levels as tried in 2 seconds (every download failed). The rows were
+        removed, and a download that fails because the network is down now waits and retries the
+        same level instead of writing it off; in the trainer this check runs in a background thread,
+        so it can never stall GD.
+  \item \textbf{Clean splits.} The test and validation levels (Section~\ref{sec:sight}), the 20 exam
+        levels and Cataclysm are excluded from every training set by one function
+        (\texttt{sightread.training\_demos}); each level counts once even if it has several demos.
+\end{itemize}
+
+%=====================================================================
 \section{Sight-reading}\label{sec:sight}
 The level-beating models are memorisers \emph{by design}: the time input lets them learn
 ``press at 12.3\,s'', each level is learned on its own, and the network type was chosen for
@@ -562,8 +736,8 @@ the exact runs of \emph{all} levels at once (\texttt{python -m gdzero sightread}
   \item \textbf{Every level counts equally}: each training batch picks levels first, then
         moments within them, so long levels do not dominate.
 \end{itemize}
-Running next to the ladder (\texttt{--watch}), it retrains whenever a new exact run appears, so
-it learns from every level the agent beats.
+At first it retrained next to the ladder whenever a new run appeared (\texttt{-{}-watch}); since
+Dec 16 the retrain loop below does this with early stopping.
 
 \textbf{How it is measured.} Two ways. (1) Offline, on levels held out from training:
 \emph{balanced accuracy} = the average of ``share of the run's presses it predicts'' and
@@ -589,28 +763,140 @@ Barely better than a coin flip on unseen levels, and hardly improving from 5 to 
 First looks in the game on the first ladder levels (Easy tier): 2.5\%, 5.7\%, 22.5\%,
 1.9\%, 44.2\% (average 15.4\%); first Normal level: 6.8\%.
 
-\textbf{Why it is weak, and what should help.}
+\textbf{Why it was weak (Dec 7), and what was tried.} Four suspects, each tested since:
 \begin{itemize}
-  \item \textbf{Far too little data.} 21 levels is a tiny sample of what GD levels look like.
-        The ladder adds a level every few minutes on the easy tiers; the learning curve will
-        show whether more levels help.
-  \item \textbf{Noisy labels.} Runs found by random search are full of presses that do nothing
-        (in mid-air, a cube ignores the button). The model is asked to predict noise. Cleaning
-        the labels (keeping only the presses that change the outcome) is a clear next step.
-  \item \textbf{No memory.} The model sees one moment at a time, so it cannot tell how long it
-        has been holding or how far into a jump it is. A history-aware model (the last half
-        second of observations and inputs) is the next architecture to try.
-  \item \textbf{Imitation drifts.} A cloned model meets states the run never visited. The
-        remedy is to let the search correct it: the model plays, dies, the search finds what
-        works there, the model trains on the correction, and so on (DAgger \citep{ross2011dagger} and expert
-        iteration \citep{anthony2017exit}, the idea behind AlphaZero \citep{silver2018alphazero}).
+  \item \textbf{Too little data.} Tested by the harvest and the curve below: more levels do help.
+  \item \textbf{Noisy labels.} Presses that do nothing were removed with GD as the judge
+        (Section~\ref{sec:clean}); training on the cleaned labels did \emph{not} help.
+  \item \textbf{No memory.} Being tested (Section~\ref{sec:archresults}).
+  \item \textbf{Imitation drifts.} The remedy is training on the model's own play: DAgger
+        \citep{ross2011dagger}, expert iteration \citep{anthony2017exit} (the idea behind AlphaZero
+        \citep{silver2018alphazero}) and RL; Section~\ref{sec:rl}.
 \end{itemize}
-The practical goal is not a perfect first attempt but a model that makes new levels
-\emph{cheap}: used as the explorer in frontier search, even a model that reads half a level
-correctly would cut the attempts needed by a large factor.
+
+\subsection*{A test set nobody trains on (Dec 16)}
+Three sets of levels are kept out of every training run:
+\begin{itemize}
+  \item \textbf{The exam}: 20 levels, two per tier from easy to extreme demon
+        (\texttt{levels/heldout.json}, chosen Dec 11), played in GD from 0\%.
+  \item \textbf{Test (132) and validation (40)}: 172 levels harvested after Dec 15, frozen in
+        \texttt{levels/testset.json} with a seeded split. Validation picks checkpoints (early stopping);
+        test is only reported, never used for a decision. They come from the same harvest as the
+        training levels, which is what a fair test needs.
+\end{itemize}
+Offline, every model is scored on the exact runs of these levels: its greedy press/release at every
+decision against the run's input, as \emph{balanced accuracy} (mean of the share of the run's presses
+it predicts and the share of releases; 0.5 = coin flip).
+
+\textbf{What a score of 0.8 means.} A perfect player would not score 1.0: many presses can shift or
+differ without mattering, so a good player disagrees with any one recorded run. Measured on 30 levels
+with two different winning runs, one run scores \textbf{0.80 on average} against the other (median
+0.87). So 0.5 is chance and $\sim$0.80 is what a perfect player gets; above that a model would only be
+copying one run's quirks. The score is a cheap proxy for comparing models, not the goal.
+
+\subsection*{Generalisation: more levels transfer, longer training does not (Dec 16)}
+Nested training sets (10 in 50 in 100 in 273 levels, same architecture and recipe), each model scored
+on the 172 unseen test and validation levels (\texttt{gdzero curve}; full write-up in the
+results note of Dec 16, \texttt{docs/results-generalization-2026-12-16.pdf}):
+\begin{center}
+\small
+\begin{tabular}{lrrr}
+\toprule
+model & training levels & steps & balanced accuracy, 172 unseen levels \\
+\midrule
+untrained & 0 & 0 & 0.501 \\
+n10 & 10 & 20{,}000 & 0.580 \\
+n50 (best checkpoint) & 50 & 20{,}596 & 0.629 \\
+n100 (best checkpoint) & 100 & 1{,}932 & 0.652 \\
+n273 (old generalist) & 273 & 190{,}000 & 0.631 \\
+n273s (best checkpoint) & 273 & 8{,}111 & \textbf{0.670} \\
+\bottomrule
+\end{tabular}
+\end{center}
+Paired over the 172 levels: n273 beats n10 on 154 levels and loses on 13 (+0.055, 95\% bootstrap
+interval [+0.048, +0.062]); n273s at 8{,}111 steps beats the same 273 levels trained for 190{,}000
+steps on 156 levels against 16 (+0.039 [+0.034, +0.043]). Two findings:
+\begin{enumerate}
+  \item \textbf{Skill on unseen levels comes from the number of levels.} Roughly $+0.02$ per doubling
+        past 50 levels: real and steady, but slow.
+  \item \textbf{Long training erodes it.} Every model peaks after a few thousand steps and then
+        declines on unseen levels while its accuracy on its training levels keeps rising: it starts
+        memorising. The old generalists were overtrained.
+\end{enumerate}
+
+\subsection*{The retrain loop (Dec 16--17)}
+\texttt{gdzero autotrain} turns this into a routine: every 50 new training levels it trains a fresh
+network on all of them, scores it on the 40 validation levels after 500 steps and then every 1{,}000,
+stops after 6 scores without a gain, and replaces the published generalist
+(\texttt{runs/generalist/generalist.pt}, which the search's explorer reloads at every level) only if the
+new one is better on validation. The test score is logged for every round.
+\begin{center}
+\small
+\begin{tabular}{rrrrrl}
+\toprule
+round & levels & best at (steps) & validation & test (132) & published \\
+\midrule
+1 & 324 & 7{,}500 & 0.682 & \textbf{0.689} & yes (old model: 0.559) \\
+2 & 375 & 6{,}500 & 0.671 & 0.677 & no \\
+3 & 426 & 2{,}500 & 0.676 & 0.683 & no \\
+\bottomrule
+\end{tabular}
+\end{center}
+Rounds 2 and 3 had more levels and scored slightly lower; differences of $\sim$0.01 are within what
+one training seed varies, so the curve is flattening rather than falling. Round 1's model is 60\% of
+the way from chance (0.5) to the perfect-player mark (0.8).
+
+\subsection*{In the game: still the first obstacles}
+The exam (one greedy attempt per held-out level, from 0\%): untrained network 2.1\% mean (median
+1.3\%), n10 2.3\%, n50 2.3\%, n273 2.7\% (3 of 20 levels past 5\%), round 1's model 2.1\% (best
+12.8\%). n273 against the untrained network: +0.7 points [+0.2, +1.3], better on 6 levels and worse on
+none; where it is better it clears one or two more obstacles. The offline gain is real; in the game it
+is drowned by the compounding of errors (Section~\ref{sec:status}). Closing that gap is the job of the
+next section.
 
 %=====================================================================
-\section{Results so far}\label{sec:results}
+\section{Closed-loop RL across many levels (Dec 17)}\label{sec:rl}
+Cloning teaches the network what to do on a winning run; it never teaches what to do one press off
+it. The RL stage (\texttt{gdzero rl}, \texttt{trainer/gdzero/rl.py}) lets one shared network, started
+from the published generalist, play the training levels in its own GD and learn from what kills it.
+\begin{itemize}
+  \item \textbf{Visits.} It stays 6 minutes on a level (downloads cost 10--40\,s), least-visited level
+        first. Each visit starts with one greedy attempt from 0\% (the per-level in-game number).
+  \item \textbf{Segments from everywhere.} Most attempts start at a random point of the level's exact
+        run: GD replays the run up to there by itself, then the network plays 4 seconds of game time,
+        sampling its own presses. 15\% start at 0\%. Starts are spread over the whole level, so (unlike
+        backplay, which walks the start point back from the end) the beginning of a level never
+        degrades. While replaying, GD saves up to 16 states along the way; 85\% of the following
+        attempts restart from one of them after a death instead of replaying.
+  \item \textbf{Reward.} $+0.02$ per decision alive, $-1$ on death, $+1$ on a win; a segment that
+        survives its 4 seconds is cut and its remaining value estimated by the network
+        (bootstrapping), so ``survive'' is the whole objective.
+  \item \textbf{Learning.} PPO \citep{schulman2017ppo} in a thread on the GPU, with a cloning term on
+        the exact runs of all training levels in every minibatch (as in DQfD, \citealp{hester2018dqfd})
+        so that RL refines the pretrained skill instead of overwriting it. The first 3 updates train
+        only the value head, which cloning never trained. An update that would leave non-finite
+        weights is rolled back.
+  \item \textbf{Never blocking GD.} The acting copy of the network runs on the CPU and is refreshed
+        between attempts; the learner pauses (acting goes on) while the GPU is hot; the job restarts its
+        GD when it leaks past 3\,GB or stops answering.
+  \item \textbf{The measure.} Every 2 hours, one greedy attempt on each of the 20 exam levels, never
+        trained on. That number, not the training levels, says whether RL helps sight-reading.
+\end{itemize}
+
+\textbf{First runs.} On the fake game, from a random network and with RL alone, the share of
+4-second segments survived rose from about 5\% to 30--40\% in 63 updates. In GD (Dec 17, 1\,h\,45\,min,
+220 updates, 17 levels visited once each): within a visit the survival rate rose on 13 of the 17
+levels (first half against second half: 1001 Pattes 22\% $\to$ 46\%, Almighty 13\% $\to$ 36\%, Keys
+26\% $\to$ 35\%), and the starting exam was 2.13\% mean. With 454 levels each level comes round about
+every 40 hours, so whether this carries over to unseen levels needs days of running.
+
+\textbf{A bug worth recording.} Twice the loss became NaN (not a number). The cause: the last minibatch
+of an update can hold a single sample, and the advantage is normalised by its standard deviation,
+which is undefined for one sample. A guard skipped those minibatches; tails under 64 samples are now
+dropped.
+
+%=====================================================================
+\section{Results of the first phase: beating levels}\label{sec:results}
 \begin{center}
 \begin{tabular}{lcc}
 \toprule
@@ -848,6 +1134,7 @@ with data.
 The mod logs a ``perf line'' every few seconds. Over 5{,}500 of them from Dec 6--7 (all with
 the search running), the medians are:
 \begin{center}
+\resizebox{\linewidth}{!}{%
 \begin{tabular}{lr}
 \toprule
 measure (median over 5{,}513 perf lines) & value \\
@@ -858,7 +1145,7 @@ share of decisions that \emph{replay a known prefix} & \textbf{99\%} \\
 share of time in GD's update outside the mod's own timers (``other'') & 81\% \\
 share of time waiting for the trainer & 7\% \\
 \bottomrule
-\end{tabular}
+\end{tabular}}
 \end{center}
 The 99\% is the key number. Each search attempt starts at 0\% and replays the frontier's inputs
 to the point where it branches off, and only the last few seconds are new. The search spends
@@ -975,21 +1262,20 @@ level's network starts as a copy of the generalist. The first legit run replays 
 main-level runs as teachers and asks whether clone + backplay alone can teach a clock-free
 network whole levels.
 
-\subsection*{Limitations}
+\subsection*{Limitations (Dec 17)}
 \begin{itemize}
-  \item The beaten-level models are \emph{memorisers}: they rely on the time input and would
-        fail on a level they have never seen, or even on the same level after an
-        update that shifts objects.
-  \item Each beaten level has its own model file (\texttt{beaten\_<level>.pt}); Watch AI loads
-        the right one. There is no single model that plays all beaten levels.
-  \item Sight-reading is weak (Section~\ref{sec:sight}): about 15\% of an Easy level on the
-        first look.
-  \item Frontier search relies on random timings; obstacles that need a precise sequence of
-        several inputs (dense wave or ship corridors) may take far more attempts.
+  \item The beaten-level models of the first phase are \emph{memorisers}: they rely on the time
+        input and fail on any level they have not trained on. They are baselines, not the goal.
+  \item The sight-reader generalises measurably offline but dies in the first 1--3\% of most unseen
+        levels (Section~\ref{sec:sight}); RL on its own play has only just started.
+  \item Labels come from one run per level, chosen by search or by the solver's own preferences; many
+        presses could be different without mattering.
+  \item The network sees one moment and not the button state; moving objects and triggers that act
+        later are invisible to it.
   \item The agent decides every 4 ticks (1/60\,s). Extreme demons may need finer timing.
-  \item Untested on 2.2's newest mechanics at scale: Dash has not been retried since the
-        progress fix, and platformer and two-player levels are out of scope.
-  \item Practice-mode results do not transfer to a 0\% run because checkpoint restore is not exact.
+  \item Platformer and two-player levels are out of scope; Dash (main level 22) has not been retried
+        since the progress fix.
+  \item One laptop does everything; heat, not code, sets the pace of long runs.
 \end{itemize}
 
 %=====================================================================
@@ -1070,6 +1356,27 @@ Each step below was a real failure on the real game, in the order it happened.
         grinding easy (time input, one level at a time) is exactly what sight-reading must do
         without. \emph{Lesson:} a system tuned for one goal can be the wrong starting point for
         another; measure the new goal directly instead of assuming it comes for free.
+  \item \textbf{Cleaner labels, no better model.} Removing the 29.5\% of presses that provably do
+        nothing (with GD checking every deletion) left the offline score unchanged.
+        \emph{Lesson:} a plausible cause has to be tested before it is fixed at scale; this one was
+        real but was not what limited the model.
+  \item \textbf{More training, less skill.} The same 273 levels trained for 8{,}000 steps beat 190{,}000
+        steps on 156 of 172 unseen levels. Every model peaks early and then memorises.
+        \emph{Lesson:} watch the held-out score during training, not only at the end, and stop at its
+        peak.
+  \item \textbf{A solver beats search on hard levels.} Our search harvested no insane level in 330
+        minutes; a solver with its own physics model, checked by replaying its plans in the real game,
+        turned a third of all tiers, extreme demons included, into exact runs. \emph{Lesson:} use the
+        best available teacher, and keep the real game as the judge of what it produces.
+  \item \textbf{The machine is part of the system.} Running out of memory killed every job started
+        from the editor (and the editor); a laptop waking before its network marked 3{,}082 levels as
+        tried; the solver's scratch files filled 300\,GB. Each needed a safeguard (job units with
+        memory caps, a network check, pruning), not a change to the learning.
+        \emph{Lesson:} for runs that last days, failure handling is as much of the work as the
+        algorithm.
+  \item \textbf{A one-sample batch.} RL updates went NaN because the last minibatch could hold one
+        sample, whose standard deviation is undefined. \emph{Lesson:} normalising by a batch
+        statistic needs a minimum batch size.
 \end{enumerate}
 
 %=====================================================================
@@ -1227,6 +1534,7 @@ The first comparison (Dec 11) was stopped after three of its six architectures, 
 training moved to another computer. One seed each, so differences of a few percent are within
 noise.
 \begin{center}
+\resizebox{\linewidth}{!}{%
 \begin{tabular}{lrrrrrr}
 \toprule
 architecture & levels & mistakes/10\,s $\downarrow$ & onset F1 $\uparrow$ & bal.\ acc.\ $\uparrow$ & params & ms/act \\
@@ -1235,7 +1543,7 @@ transformer (current sight-reader) & 44 & 45.0 & 0.400 & 0.595 & 0.84M & 1.9 \\
 hitbox raster + CNN & 44 & 48.3 & 0.381 & 0.582 & 0.89M & 1.5 \\
 transformer + Fourier edges & 47 & 45.4 & 0.451 & 0.613 & 0.84M & 2.6 \\
 \bottomrule
-\end{tabular}
+\end{tabular}}
 \end{center}
 What it says so far:
 \begin{itemize}
@@ -1251,8 +1559,18 @@ What it says so far:
         which supports the plan: more levels (the harvest) and cleaned labels first, then
         architecture differences will show.
 \end{itemize}
-Still to run: \texttt{transformer+film}, \texttt{transformer+fourier+film} and \texttt{mlp}, all
-on the same number of levels, with \texttt{--seeds 2} or more.
+Never run: \texttt{transformer+film}, \texttt{transformer+fourier+film} and \texttt{mlp}. A later
+round (Dec 12, 50 levels, scored on cleaned labels) put the transformer at 30.5 mistakes per 10\,s and
+the Fourier variant at 33.4: no gain, and the offline score turned out to be a weak guide anyway.
+
+\textbf{Architecture test on the frozen split (Dec 17, in progress).} \texttt{gdzero archtest}
+trains each design exactly like a retrain round (all training levels, early stopping on validation)
+and scores it on the 132 test levels, so its numbers compare directly with round 1's 0.689. Three
+designs: \emph{base} (the current sight-reader), \emph{held+history} (the button state plus five
+past frames; to rule out the copycat shortcut, the button input is flipped at random in 25\% of
+training samples, and every score feeds the network its \emph{own} previous greedy press, never the
+recorded one) and \emph{big} (4.1M parameters, five times the current). Stopped mid-way on Dec 17;
+results go here when it has run.
 
 \subsection{Cleaning the labels, with GD as the judge}\label{sec:clean}
 A press that cannot change anything is a label no observation explains: the network is asked to
@@ -1282,8 +1600,8 @@ nothing; Stereo Madness's run goes from 971 to about 400 presses. Scored against
 45: a third of what looked like mistakes was the runs' own noise.
 
 \subsection{The real test: sight-reading levels nobody trained on}\label{sec:exam}
-\texttt{python -m gdzero exam} lets the generalist play each of 20 held-out rated levels
-(\texttt{levels/heldout.json}, two per tier from easy to extreme demon, never harvested) once,
+The exam (\texttt{gdzero exam}) lets the generalist play each of 20 held-out rated levels
+(\texttt{levels/\allowbreak heldout.json}, two per tier from easy to extreme demon, never harvested) once,
 greedily, from 0\%, in GD, and appends the result to a log, so repeated exams draw the learning
 curve that matters. The first exam (generalist trained 44,000 steps on 27 levels):
 \textbf{mean 2.3\%, median 1.4\%}. The best was 16.9\% on an easy level; most attempts died in
@@ -1363,11 +1681,12 @@ and prioritised level replay. Medium priority; cheap to try on the fake game.
 \toprule
 idea & G & S & next step \\
 \midrule
-frontier + backplay + time input (current) & \checkmark & -- & 21/22 main levels; ladder \\
-Decision Transformer on logged runs & $\circ$ & \checkmark & after more ladder levels \\
-search with a learned prior & $\circ$ & \checkmark\checkmark & exact state save/restore in the mod \\
-pretraining on many levels (VPT-style) & -- & \checkmark\checkmark & started: sight-reading model \\
-expert iteration (search corrects the model) & -- & \checkmark\checkmark & next, on ladder levels \\
+frontier + backplay + time input & \checkmark & -- & done: 21/22 main levels \\
+Decision Transformer on logged runs & $\circ$ & \checkmark & history variant in archtest first \\
+search with a learned prior & $\circ$ & \checkmark\checkmark & snapshots exist (v8); prior: generalist \\
+pretraining on many levels (VPT-style) & -- & \checkmark\checkmark & done: 454 levels, early-stopped \\
+expert iteration / RL on own play & -- & \checkmark\checkmark & RL stage built, first runs Dec 17 \\
+solver labels of surviving inputs & -- & \checkmark\checkmark & next (needs the solver fork) \\
 world model as safety filter & -- & $\circ$ & after search \\
 LLM in the control loop & -- & -- & not suitable (latency) \\
 \bottomrule
@@ -1382,12 +1701,14 @@ LLM in the control loop & -- & -- & not suitable (latency) \\
   \item Log every verified run and attempt; build a multi-level dataset.
         \emph{Done: demos, frontiers and the journal; the ladder keeps adding levels.}
   \item Climb the ladder of rated levels to find where the method stops.
-        \emph{Running: Easy passed 5/5.}
+        \emph{Done as far as search goes: easy to harder; insane needed the solver.}
   \item Train a sight-reading model on all runs and measure it on unseen levels.
-        \emph{Started: a single-moment cloning model, near chance so far.}
-  \item Make the sight-reading model useful: cleaner labels, history, expert iteration, and
-        use it as the explorer in frontier search.
-  \item Add exact state save/restore to the mod and plan with the policy as a prior.
+        \emph{Done: 454 training levels, a frozen test set, transfer measured (0.50 $\to$ 0.69).}
+  \item Make the sight-reading model useful: training on its own play (RL, corrections), labels of
+        which inputs survive, memory, and use it as the explorer in search.
+        \emph{In progress: RL built; explorer on par with random timings so far.}
+  \item Exact state save/restore in the mod; plan with the policy as a prior.
+        \emph{Save/restore done for grounded states (protocol v8); planning not started.}
   \item Cataclysm: frontier search with planning, section by section, then backplay.
 \end{enumerate}
 
@@ -1414,15 +1735,15 @@ attacks exactly that, and is the most important piece of work for this goal.
 \small
 \begin{tabular}{lll}
 \toprule
-milestone & what it proves & status (Dec 7) \\
+milestone & what it proves & status (Dec 17) \\
 \midrule
 all 22 main levels beaten (memory) & the pipeline handles every game mode & 21/22 \\
 a demon beaten from 0\% & hard levels are reachable & Clubstep, 94 min \\
-ladder: a demon tier passed & difficulty ceiling & Easy passed \\
+exact runs of extreme demons & the teacher reaches the top & 19 \\
 a level beaten at 1--2 ticks/decision & precision is not a ceiling & not tried \\
-50\% of an unseen level on the first attempt & real sightreading & 15\% on Easy \\
-search halves the attempts on a main level & planning works & not tried \\
-Cataclysm 0--100\% & the goal & -- \\
+5\% mean first try (exam) & sight-reading begins & 2.1--2.7\% \\
+50\% of an unseen level on the first attempt & real sightreading & best 12.9\% \\
+Cataclysm 0--100\% by the network & the goal & -- \\
 \bottomrule
 \end{tabular}
 \end{center}
@@ -1446,6 +1767,7 @@ Section~\ref{sec:sight}.)
 %=====================================================================
 \appendix
 \section{Default settings}
+\textbf{Level grinding (first phase, \texttt{gdzero train}).}
 \begin{center}
 \footnotesize
 \begin{tabular}{ll@{\quad}ll}
@@ -1466,9 +1788,29 @@ fresh network per level & on & frontier repair & after 3 failed replays \\
 progress measure & ticks survived & clones & off \\
 ladder levels per tier & 5 & ladder pass mark & 60\% (3 of 5) \\
 ladder batches per tier & 2 & ladder time limits & 20--120 min by tier \\
-sight-reading model & transformer, 3 layers & sight-reading training & 4{,}000 steps, batch 512 \\
 \bottomrule
 \end{tabular}
+\end{center}
+\textbf{Sight-reading, retraining and RL (Dec 17).}
+\begin{center}
+\footnotesize
+\resizebox{\linewidth}{!}{%
+\begin{tabular}{ll@{\quad}ll}
+\toprule
+setting & value & setting & value \\
+\midrule
+sight-reader & transformer, 3 layers, $d$=128, 0.84M & inputs & player + 96 objects, no clock, held = 0 \\
+cloning & AdamW $3\cdot10^{-4}$, batch 512, fp16 & levels in a batch & equal weight per level \\
+retrain round & every 50 new levels & early stopping & val every 1{,}000 steps, patience 6 \\
+test / validation & 132 / 40 levels & exam & 20 held-out levels, greedy, 0\% \\
+RL visit & 6 min per level & RL segment & 4\,s of game time \\
+RL starts & 15\% at 0\%, 85\% restored & RL reward & $+0.02$ alive, $-1$ death, $+1$ win \\
+RL PPO & 4{,}096 decisions, 2 epochs, lr $5\cdot10^{-5}$ & cloning anchor & weight 0.5, batch 256 \\
+RL exam & every 120 min & acting & CPU, batch 1 \\
+solver plan cap & 2 min & import repair & stop after 8 replays without progress \\
+memory cap (all jobs) & 26\,GB & GPU heat guard & freeze $\ge$93\,\textdegree C, thaw $\le$85\,\textdegree C \\
+\bottomrule
+\end{tabular}}
 \end{center}
 
 \section{Files and commands}
@@ -1484,6 +1826,17 @@ command (in \texttt{trainer/}) & what it does \\
 \texttt{python -m gdzero report [-{}-run ladder]} & tables from the journal (this document's numbers) \\
 \texttt{python -m gdzero verify} & replay every saved exact run in GD; all should win \\
 \texttt{python -m gdzero sightread [-{}-curve 5,10,17]} & train the sight-reading model, or measure its learning curve \\
+\midrule
+\multicolumn{2}{l}{\emph{Linux laptop (since Dec 12); start long jobs with \texttt{tools/linux/job.sh start NAME CAP \ldots}}} \\
+\texttt{tools/linux/harvest.sh start|stop} & solver harvest + rescue (each with its own GD) \\
+\texttt{python -m gdzero autotrain [-{}-status]} & retrain loop: new generalist every 50 levels, publish if better \\
+\texttt{python -m gdzero rl [-{}-gd] [-{}-status]} & closed-loop RL across training levels, exam every 2\,h \\
+\texttt{python -m gdzero exam -{}-port N} & held-out exam: one greedy attempt per level \\
+\texttt{python -m gdzero curve -{}-offline} & offline scores of the curve models on unseen levels \\
+\texttt{python -m gdzero archtest [-{}-status]} & architecture test on the frozen split \\
+\texttt{python -m gdzero rescueab report} & search with vs without the generalist as explorer \\
+\texttt{python -m gdzero memwatch -{}-report} & memory per job and leak check \\
+\texttt{tools/linux/job.sh status} & every job, its memory and cap \\
 \bottomrule
 \end{tabular}
 \end{center}
@@ -1494,7 +1847,12 @@ command (in \texttt{trainer/}) & what it does \\
         observations), \texttt{frontier/} (furthest run per level), one model per beaten level
         (\texttt{beaten\_<level>.pt}), and training snapshots (\texttt{latest.pt},
         \texttt{update\_<n>.pt}).
-  \item The sight-reading model is \texttt{generalist.pt} in \texttt{trainer/runs/generalist/}.
+  \item The published sight-reading model is \texttt{generalist.pt} in \texttt{trainer/runs/generalist/}
+        (its validation score in \texttt{val.json}; older ones kept as \texttt{generalist.before-roundN.pt}).
+  \item Level lists: \texttt{trainer/levels/heldout.json} (exam), \texttt{testset.json} (test and
+        validation), \texttt{reserved.json} (Cataclysm). Solver results:
+        \texttt{trainer/runs/solver-harvest/harvest.csv}; retrain rounds: \texttt{runs/autotrain/rounds.csv};
+        RL: \texttt{runs/rl/} (\texttt{exams.csv}, \texttt{visits.csv}, \texttt{updates.csv}).
 \end{itemize}
 
 \section{Glossary}\label{sec:glossary}
@@ -1543,6 +1901,10 @@ command (in \texttt{trainer/}) & what it does \\
   \item[Sightreading.] Beating a level on the first try without having seen it.
   \item[Tick.] One physics step of GD, 1/240\,s.
   \item[Tier.] A difficulty class of rated levels (Easy \ldots Extreme Demon).
+  \item[Snapshot.] A saved game state (grounded, button released) that a later attempt starts from.
+  \item[Solver harvest.] Exact runs made by a fork of GDSolver and checked by replaying them in GD.
+  \item[Test / validation set.] Levels never trained on: validation picks checkpoints, test is only
+        reported.
   \item[Verify.] Replaying every saved exact run in the game to check that it still wins.
   \item[Time input.] Sine/cosine features of the time since the attempt began.
   \item[Value $V(s)$.] The network's estimate of future reward from state $s$.
