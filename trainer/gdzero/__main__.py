@@ -48,6 +48,7 @@ def main() -> None:
     sub.add_parser("curve", help="first-try curve: held-out %% vs number of training levels (10/50/100/273)", add_help=False)
     sub.add_parser("autotrain", help="retrain the generalist as new levels arrive (early stopping, publish if better)", add_help=False)
     sub.add_parser("rl", help="closed-loop RL: one network plays the training levels in GD and learns (PPO)", add_help=False)
+    sub.add_parser("archtest", help="architecture test on the frozen split: base vs held+history vs big", add_help=False)
     sub.add_parser("rescueab", help="rescue A/B: random timings vs the generalist as search explorer", add_help=False)
     sub.add_parser("texreport", help="convert a Markdown report to a LaTeX document", add_help=False)
     sub.add_parser("memwatch", help="memory watchdog: log per job unit, stop training when memory runs low", add_help=False)
@@ -86,6 +87,10 @@ def main() -> None:
     if len(sys.argv) > 1 and sys.argv[1] == "rl":
         from . import rl
         rl.main(sys.argv[2:])
+        return
+    if len(sys.argv) > 1 and sys.argv[1] == "archtest":
+        from . import archtest
+        archtest.main(sys.argv[2:])
         return
     if len(sys.argv) > 1 and sys.argv[1] == "rescueab":
         from . import rescueab

@@ -579,6 +579,15 @@ Newest last. Fake-game numbers come from `tools/experiment.sh` (8 min, one level
   would freeze a GD-connected process). Restarts its GD above 3 GB or on disconnect (180 s socket timeout). **Measure:**
   held-out exam (20 levels of heldout.json, greedy from 0%) at start and every 120 min -> runs/rl/exams.csv; also
   visits.csv (first looks), updates.csv. Fake-game check: random init, segment survival 5% -> 30-40% in 63 updates.
+  The real NaN cause: a 1-sample last minibatch (advantage std = NaN); tails < 64 are skipped now. First GD run (Dec 17,
+  220 updates, 17 levels): segment survival rose within the visit on 13/17 levels; exam at start 2.13% mean.
+  **archtest (Dec 17, `gdzero archtest [--status]`, job train-archtest):** base vs held+history vs big (4.1M) on the frozen
+  split, trained like autotrain, test on 132 levels; held+history is scored with its own previous press as held input.
+  Stopped mid-"base" (7,500 steps, val 0.669); rerun starts that variant over. Ceiling check: two different winning runs
+  of the same level agree at bal-acc 0.80 mean (30 levels), so ~0.80 is a practical ceiling for this score.
+  **Stopped Dec 17 ~23:20 by the user (done for the day):** rl, train-generalist, train-archtest, harvest + rescue. To
+  resume: `harvest.sh start` (with the GDZERO_HARVEST_ARGS level file as before), job.sh start for autotrain / rl /
+  archtest. Plan agreed next: finish archtest, then pause harvest and run RL, and build solver "safe press" labels.
   **Heat governor (memwatch `Thermal`, Dec 16):** every 10 s; GPU >= 93 C for 30 s -> `systemctl --user freeze` the
   pure-training units (gdzero-train-*, curve-track; never GD-connected ones: 15 s reply limit), at once at >= 97 C,
   thaw at <= 85 C for 60 s. CPU quota steps exist (`--quota-steps`) but are OFF: capped at 8 threads the Ryzen stayed at

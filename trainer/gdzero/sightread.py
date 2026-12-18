@@ -187,7 +187,8 @@ class DemoSet:
                             player=torch.as_tensor(prep_player(d["player"])),
                             n=torch.as_tensor(d["num_objects"].astype(np.int64)),
                             actions=torch.as_tensor(cleaned if clean else d["actions"].astype(np.int64)),
-                            clean_actions=torch.as_tensor(cleaned))
+                            clean_actions=torch.as_tensor(cleaned),
+                            held=torch.as_tensor(np.asarray(d["player"][:, HOLD_FEATURE], np.float32)))
                         if not mmap:
                             part["objects"] = torch.as_tensor(d["objects"], dtype=torch.float16)
                         parts.append(part)
